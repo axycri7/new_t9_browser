@@ -13,6 +13,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.t9mini.browser.data.BottomBarMode
 import com.t9mini.browser.data.BrowserDatabaseHelper
 import com.t9mini.browser.data.BrowserPrefs
 import com.t9mini.browser.data.NavMode
@@ -28,6 +29,7 @@ import com.t9mini.browser.ui.FindInPageBarView
 import com.t9mini.browser.ui.ListOverlayView
 import com.t9mini.browser.ui.OperaMenuOverlay
 import com.t9mini.browser.ui.SoftkeyBarView
+import com.t9mini.browser.ui.SonimNavBarBridge
 import com.t9mini.browser.ui.SpeedDialView
 import com.t9mini.browser.ui.UrlInputOverlay
 import com.t9mini.browser.util.UrlNormalizer
@@ -46,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabManager: TabManager
     private lateinit var chordController: ShortcutChordController
     private lateinit var navController: WebNavigationController
+    private lateinit var sonimNavBridge: SonimNavBarBridge
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var addressBar: AddressBarView
@@ -68,6 +71,7 @@ class MainActivity : AppCompatActivity() {
         prefs = BrowserPrefs(this)
         db = BrowserDatabaseHelper(this)
         chordController = ShortcutChordController()
+        sonimNavBridge = SonimNavBarBridge(this)
 
         buildViewHierarchy()
         setupSystemBarAdaptation()
@@ -88,10 +92,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::prefs.isInitialized) {
+            applySystemBarMode()
+            scheduleSonimNavSync()
+        }
+    }
+
+    override fun onPause() {
+        if (::prefs.isInitialized && prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
+            sonimNavBridge.clear()
+        }
+        super.onPause()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && ::prefs.isInitialized) {
             applySystemBarMode()
+            scheduleSonimNavSync()
         }
     }
 
@@ -166,7 +186,7 @@ class MainActivity : AppCompatActivity() {
             val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
 
-            val bottomInset = if (prefs.hideSystemNavBar) {
+            val bottomInset = if (prefs.bottomBarMode == BottomBarMode.COMPACT_IMMERSIVE) {
                 ime.bottom
             } else {
                 maxOf(navBars.bottom, ime.bottom)
@@ -186,13 +206,50 @@ class MainActivity : AppCompatActivity() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (prefs.hideSystemNavBar) {
-            controller.hide(WindowInsetsCompat.Type.navigationBars())
-            controller.show(WindowInsetsCompat.Type.statusBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.navigationBars())
+        when (prefs.bottomBarMode) {
+            BottomBarMode.SONIM_NATIVE -> {
+                softkeyBar.visibility = View.GONE
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+                controller.show(WindowInsetsCompat.Type.statusBars())
+                sonimNavBridge.reapply()
+            }
+            BottomBarMode.COMPACT_IMMERSIVE -> {
+                softkeyBar.visibility = View.VISIBLE
+                controller.hide(WindowInsetsCompat.Type.navigationBars())
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+            BottomBarMode.STANDARD -> {
+                softkeyBar.visibility = View.VISIBLE
+                controller.show(WindowInsetsCompat.Type.navigationBars())
+                controller.show(WindowInsetsCompat.Type.statusBars())
+                sonimNavBridge.clear()
+            }
         }
         ViewCompat.requestApplyInsets(rootLayout)
+    }
+
+    private fun scheduleSonimNavSync() {
+        if (prefs.bottomBarMode != BottomBarMode.SONIM_NATIVE) return
+        sonimNavBridge.reapply()
+        rootLayout.postDelayed({
+            if (!isFinishing && prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
+                sonimNavBridge.reapply()
+            }
+        }, 120L)
+    }
+
+    private fun setSoftkeys(left: String, center: String, right: String) {
+        softkeyBar.setLabels(left, center, right)
+        if (prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
+            sonimNavBridge.updateLabels(left, center, right)
+        }
+    }
+
+    private fun setCenterSoftkey(center: String) {
+        softkeyBar.setCenterLabel(center)
+        if (prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
+            sonimNavBridge.updateCenter(center)
+        }
     }
 
     private fun initControllers() {
@@ -205,7 +262,7 @@ class MainActivity : AppCompatActivity() {
 
         navController = WebNavigationController(pointerOverlay) { centerLabel ->
             if (!isAnyOverlayShowing() && activeTabIsWeb()) {
-                softkeyBar.setCenterLabel(centerLabel)
+                setCenterSoftkey(centerLabel)
             }
         }
         navController.setMode(prefs.navMode)
@@ -459,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7"))
 
         menuOverlay.show(items, prefs.nightMode)
-        softkeyBar.setLabels("Select", "Select", "Close")
+        setSoftkeys("Select", "Select", "Close")
     }
 
     private fun handleMenuSelection(id: String) {
@@ -490,7 +547,7 @@ class MainActivity : AppCompatActivity() {
     private fun openUrlInput() {
         editingSpeedDialSlot = -1
         urlInputOverlay.show(activeTab()?.url.orEmpty(), prefs.nightMode)
-        softkeyBar.setLabels("Go", "Go", "Cancel")
+        setSoftkeys("Go", "Go", "Cancel")
     }
 
     private fun openSpeedDialEditor(slot: Int, existing: SpeedDialItem?) {
@@ -500,7 +557,7 @@ class MainActivity : AppCompatActivity() {
             prefs.nightMode,
             "EDIT SPEED DIAL #$slot (Empty=Clear)"
         )
-        softkeyBar.setLabels("Save", "Save", "Cancel")
+        setSoftkeys("Save", "Save", "Cancel")
     }
 
     private fun openFindInPage() {
@@ -509,7 +566,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         findBar.open()
-        softkeyBar.setLabels("", "Next", "Close")
+        setSoftkeys("", "Next", "Close")
     }
 
     private fun openBookmarks() {
@@ -537,7 +594,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
-        softkeyBar.setLabels("Del", "Open", "Back")
+        setSoftkeys("Del", "Open", "Back")
     }
 
     private fun openHistory() {
@@ -564,7 +621,7 @@ class MainActivity : AppCompatActivity() {
                 toast("History cleared")
             }
         )
-        softkeyBar.setLabels("Clear", "Open", "Back")
+        setSoftkeys("Clear", "Open", "Back")
     }
 
     private fun openTabSwitcher() {
@@ -611,7 +668,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
-        softkeyBar.setLabels("Close", "Open", "Back")
+        setSoftkeys("Close", "Open", "Back")
     }
 
     private fun openSettings() {
@@ -622,7 +679,7 @@ class MainActivity : AppCompatActivity() {
             ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
             ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
             ListOverlayView.RowItem("scroll28", "2/8 Page Scroll", "Fast page up/down keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
-            ListOverlayView.RowItem("sysnav", "Hide Sys NavBar", "Reclaim bottom bar (Sonim)", if (prefs.hideSystemNavBar) "ON" else "OFF")
+            ListOverlayView.RowItem("sysnav", "Bottom Bar", "Sonim native / compact / std", prefs.bottomBarMode.label)
         )
 
         listOverlay.show(
@@ -651,7 +708,9 @@ class MainActivity : AppCompatActivity() {
                     "img" -> prefs.blockImages = !prefs.blockImages
                     "scroll28" -> prefs.pageScrollKeys = !prefs.pageScrollKeys
                     "sysnav" -> {
-                        prefs.hideSystemNavBar = !prefs.hideSystemNavBar
+                        val modes = BottomBarMode.entries
+                        val nextIdx = (modes.indexOf(prefs.bottomBarMode) + 1) % modes.size
+                        prefs.bottomBarMode = modes[nextIdx]
                         applySystemBarMode()
                     }
                 }
@@ -659,7 +718,7 @@ class MainActivity : AppCompatActivity() {
                 listOverlay.updateRows(buildRows(), keepSelection = true)
             }
         )
-        softkeyBar.setLabels("Toggle", "Toggle", "Done")
+        setSoftkeys("Toggle", "Toggle", "Done")
     }
 
     private fun showPageInfo() {
@@ -680,7 +739,7 @@ class MainActivity : AppCompatActivity() {
             rightActionLabel = "Back",
             onSelect = { _, _ -> listOverlay.hide() }
         )
-        softkeyBar.setLabels("", "OK", "Back")
+        setSoftkeys("", "OK", "Back")
     }
 
     private fun toggleNavMode() {
@@ -807,12 +866,12 @@ class MainActivity : AppCompatActivity() {
         if (isAnyOverlayShowing()) return
         val tab = activeTab()
         if (tab == null || tab.isSpeedDial) {
-            softkeyBar.setLabels("Menu", "Open", "Exit")
+            setSoftkeys("Menu", "Open", "Exit")
         } else if (tab.webView.isEditingText) {
-            softkeyBar.setLabels("Menu", "Type", "Done")
+            setSoftkeys("Menu", "Type", "Done")
         } else {
             val center = if (prefs.navMode == NavMode.POINTER) "Click" else "Select"
-            softkeyBar.setLabels("Menu", center, "Back")
+            setSoftkeys("Menu", center, "Back")
         }
     }
 

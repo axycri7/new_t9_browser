@@ -31,9 +31,16 @@ class BrowserPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_PAGE_SCROLL_KEYS, true)
         set(value) = prefs.edit().putBoolean(KEY_PAGE_SCROLL_KEYS, value).apply()
 
-    var hideSystemNavBar: Boolean
-        get() = prefs.getBoolean(KEY_HIDE_SYS_NAV, DeviceProfile.isSonimDevice())
-        set(value) = prefs.edit().putBoolean(KEY_HIDE_SYS_NAV, value).apply()
+    var bottomBarMode: BottomBarMode
+        get() {
+            val defaultMode = if (DeviceProfile.isSonimDevice()) {
+                BottomBarMode.SONIM_NATIVE
+            } else {
+                BottomBarMode.STANDARD
+            }
+            return BottomBarMode.fromCode(prefs.getString(KEY_BOTTOM_BAR_MODE, null), defaultMode)
+        }
+        set(value) = prefs.edit().putString(KEY_BOTTOM_BAR_MODE, value.code).apply()
 
     companion object {
         private const val KEY_NAV_MODE = "nav_mode"
@@ -42,6 +49,6 @@ class BrowserPrefs(context: Context) {
         private const val KEY_UA_MODE = "ua_mode"
         private const val KEY_BLOCK_IMAGES = "block_images"
         private const val KEY_PAGE_SCROLL_KEYS = "page_scroll_keys"
-        private const val KEY_HIDE_SYS_NAV = "hide_sys_nav"
+        private const val KEY_BOTTOM_BAR_MODE = "bottom_bar_mode"
     }
 }

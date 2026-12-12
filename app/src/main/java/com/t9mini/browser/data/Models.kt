@@ -10,6 +10,17 @@ enum class NavMode(val code: String, val badge: String, val label: String) {
     }
 }
 
+enum class BottomBarMode(val code: String, val label: String) {
+    SONIM_NATIVE("sonim_native", "Sonim Native"),
+    COMPACT_IMMERSIVE("compact_immersive", "Hide Sys Nav"),
+    STANDARD("standard", "Standard");
+
+    companion object {
+        fun fromCode(code: String?, defaultMode: BottomBarMode): BottomBarMode =
+            entries.firstOrNull { it.code == code } ?: defaultMode
+    }
+}
+
 enum class UserAgentMode(val code: String, val label: String, val uaString: String?) {
     MOBILE(
         "mobile",
