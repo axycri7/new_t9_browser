@@ -1,8 +1,10 @@
 *.iml
 .gradle/
+.kotlin/
 /local.properties
 /.idea/
 .DS_Store
+**/.DS_Store
 /build/
 /app/build/
 /captures/
@@ -10,3 +12,6 @@
 .cxx/
 *.jks
 *.keystore
+*.apk
+*.aab
+/research/
