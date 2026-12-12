@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Legacy API 22-25 rounded-square launcher icon -->
+    <path
+        android:fillColor="#232830"
+        android:pathData="M10,3h28c3.87,0 7,3.13 7,7v28c0,3.87 -3.13,7 -7,7H10c-3.87,0 -7,-3.13 -7,-7V10C3,6.13 6.13,3 10,3z" />
+    <path
+        android:fillColor="#2D343F"
+        android:pathData="M10,3h28c3.87,0 7,3.13 7,7v14H3V10C3,6.13 6.13,3 10,3z" />
+    <path
+        android:fillColor="#48000000"
+        android:pathData="M24,10c-8.3,0 -14.2,6.7 -14.2,15.5S15.7,41 24,41s14.2,-6.7 14.2,-15.5S32.3,10 24,10zM24,35.6c-3.8,0 -6.3,-4.3 -6.3,-10.1S20.2,15.4 24,15.4s6.3,4.3 6.3,10.1S27.8,35.6 24,35.6z" />
+    <path
+        android:fillColor="#E52525"
+        android:pathData="M24,9c-8.3,0 -14.2,6.7 -14.2,15.5S15.7,40 24,40s14.2,-6.7 14.2,-15.5S32.3,9 24,9zM24,34.6c-3.8,0 -6.3,-4.3 -6.3,-10.1S20.2,14.4 24,14.4s6.3,4.3 6.3,10.1S27.8,34.6 24,34.6z" />
+</vector>

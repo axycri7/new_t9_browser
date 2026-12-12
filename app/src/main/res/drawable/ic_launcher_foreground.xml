@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- All foreground geometry stays strictly inside the 66dp safe zone [21..87] -->
+    <!-- Soft drop shadow -->
+    <path
+        android:fillColor="#48000000"
+        android:pathData="M54,28C39.6,28 29,39.8 29,56s10.6,28 25,28s25,-11.8 25,-28S68.4,28 54,28zM54,75c-6.6,0 -11,-7.8 -11,-19s4.4,-19 11,-19s11,7.8 11,19S60.6,75 54,75z" />
+    <!-- Outer crimson ring (classic thick-sided Opera Mini 'O' proportions) -->
+    <path
+        android:fillColor="#E52525"
+        android:pathData="M54,26C39.6,26 29,37.8 29,54s10.6,28 25,28s25,-11.8 25,-28S68.4,26 54,26zM54,73c-6.6,0 -11,-7.8 -11,-19s4.4,-19 11,-19s11,7.8 11,19S60.6,73 54,73z" />
+    <!-- Subtle darker right/inner depth rim -->
+    <path
+        android:fillColor="#B71C1C"
+        android:pathData="M54,26c14.4,0 25,11.8 25,28s-10.6,28 -25,28v-9c6.6,0 11,-7.8 11,-19s-4.4,-19 -11,-19V26z"
+        android:fillAlpha="0.38" />
+    <!-- Subtle upper-left specular highlight -->
+    <path
+        android:fillColor="#FF6B6B"
+        android:fillAlpha="0.35"
+        android:pathData="M54,26C39.6,26 29,37.8 29,54h14c0,-11.2 4.4,-19 11,-19V26z" />
+</vector>

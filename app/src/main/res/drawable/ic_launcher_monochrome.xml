@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ Material You themed icon silhouette inside the 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,26C39.6,26 29,37.8 29,54s10.6,28 25,28s25,-11.8 25,-28S68.4,26 54,26zM54,73c-6.6,0 -11,-7.8 -11,-19s4.4,-19 11,-19s11,7.8 11,19S60.6,73 54,73z" />
+</vector>
