@@ -58,6 +58,25 @@ class TabManager(
         return tab
     }
 
+    /**
+     * Opens a URL in a new background tab without leaving the currently active tab.
+     */
+    fun createBackgroundTab(url: String): BrowserTab {
+        if (tabs.size >= maxTabs) {
+            val victimIdx = if (activeIndex == 0) 1 else 0
+            closeTab(victimIdx)
+        }
+        val wv = onCreateWebView(context)
+        val tab = BrowserTab(nextId++, wv)
+        tab.isSpeedDial = false
+        tab.url = url
+        tab.title = UrlNormalizer.displayHost(url)
+        tabs.add(tab)
+        wv.loadUrl(url)
+        wv.onPause()
+        return tab
+    }
+
     fun switchTo(index: Int): BrowserTab? {
         if (index !in tabs.indices) return activeTab()
         if (index == activeIndex) return activeTab()

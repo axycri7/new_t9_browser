@@ -1,5 +1,8 @@
 package com.t9mini.browser
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
@@ -37,6 +40,7 @@ import com.t9mini.browser.util.UrlNormalizer
 import com.t9mini.browser.web.PointerOverlayView
 import com.t9mini.browser.web.T9WebView
 import com.t9mini.browser.web.WebNavigationController
+import com.t9mini.browser.web.WebTargetInfo
 
 /**
  * Main compact browser shell recreating Opera Mini 8 for Java on non-touch T9 Android phones.
@@ -65,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var softkeyBar: SoftkeyBarView
 
     private var editingSpeedDialSlot: Int = -1
+    private var contextMenuTarget: WebTargetInfo? = null
     private var lastBackPressMs: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -224,16 +229,35 @@ class MainActivity : AppCompatActivity() {
     private fun initControllers() {
         tabManager = TabManager(this) { ctx ->
             T9WebView(ctx).apply {
-                applySettings(prefs.nightMode, prefs.textZoom, prefs.userAgentMode, prefs.blockImages)
+                applySettings(
+                    prefs.nightMode,
+                    prefs.textZoom,
+                    prefs.userAgentMode,
+                    prefs.blockImages,
+                    prefs.singleColumn
+                )
                 listener = createWebViewListener(this)
             }
         }
 
-        navController = WebNavigationController(pointerOverlay) { centerLabel ->
-            if (!isAnyOverlayShowing() && activeTabIsWeb()) {
-                setCenterSoftkey(centerLabel)
+        navController = WebNavigationController(
+            pointerOverlay = pointerOverlay,
+            onCenterLabelUpdate = { centerLabel ->
+                if (!isAnyOverlayShowing() && activeTabIsWeb()) {
+                    setCenterSoftkey(centerLabel)
+                }
+            },
+            onContextMenuRequested = { target ->
+                if (!isAnyOverlayShowing() && activeTabIsWeb()) {
+                    openLinkContextMenu(target)
+                }
+            },
+            onQuickZoomRequested = {
+                if (!isAnyOverlayShowing() && activeTabIsWeb()) {
+                    cycleQuickZoom()
+                }
             }
-        }
+        )
         navController.setMode(prefs.navMode)
         navController.pageScrollKeysEnabled = prefs.pageScrollKeys
 
@@ -337,14 +361,14 @@ class MainActivity : AppCompatActivity() {
         val logical = KeyMapConfig.mapKeyCode(event.keyCode)
         if (logical == LogicalKey.CONSUME_NOOP) return true
         if (logical != LogicalKey.OTHER) {
-            if (dispatchLogicalKey(logical, event.action)) {
+            if (dispatchLogicalKey(logical, event.action, event.repeatCount)) {
                 return true
             }
         }
         return super.dispatchKeyEvent(event)
     }
 
-    private fun dispatchLogicalKey(key: LogicalKey, action: Int): Boolean {
+    private fun dispatchLogicalKey(key: LogicalKey, action: Int, repeatCount: Int = 0): Boolean {
         // 1. URL input overlay active: trap focus inside EditText, let T9 typing flow to IME
         if (urlInputOverlay.isShowing()) {
             if (action == KeyEvent.ACTION_DOWN) {
@@ -451,7 +475,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 9. WebView dual-mode navigation (Virtual Pointer / Focus Jump)
-        return navController.handleKeyEvent(key, action)
+        return navController.handleKeyEvent(key, action, repeatCount)
     }
 
     private fun executeChordAction(action: ShortcutChordController.Action) {
@@ -500,7 +524,30 @@ class MainActivity : AppCompatActivity() {
         setSoftkeys("Select", "", "Close")
     }
 
+    private fun openLinkContextMenu(target: WebTargetInfo?) {
+        contextMenuTarget = target
+        val items = ArrayList<OperaMenuOverlay.MenuItem>()
+        if (target?.hasLink == true) {
+            items.add(OperaMenuOverlay.MenuItem("ctx_open_new", "Open in New Tab", ""))
+            items.add(OperaMenuOverlay.MenuItem("ctx_open_bg", "Open in Bg Tab", ""))
+            items.add(OperaMenuOverlay.MenuItem("ctx_copy_link", "Copy Link", ""))
+            items.add(OperaMenuOverlay.MenuItem("ctx_bm_link", "Bookmark Link", ""))
+        }
+        if (target?.hasImage == true) {
+            items.add(OperaMenuOverlay.MenuItem("ctx_open_img", "Open Image", ""))
+            items.add(OperaMenuOverlay.MenuItem("ctx_copy_img", "Copy Image URL", ""))
+        }
+        items.add(OperaMenuOverlay.MenuItem("ctx_zoom", "Zoom: ${prefs.textZoom}%", "5"))
+        items.add(OperaMenuOverlay.MenuItem("ctx_reflow", if (prefs.singleColumn) "Single Col: ON" else "Single Col: OFF", ""))
+        items.add(OperaMenuOverlay.MenuItem("ctx_reload", "Reload Page", "#0"))
+        items.add(OperaMenuOverlay.MenuItem("ctx_copy_page", "Copy Page URL", ""))
+
+        menuOverlay.show(items, prefs.nightMode)
+        setSoftkeys("Select", "", "Close")
+    }
+
     private fun handleMenuSelection(id: String) {
+        val target = contextMenuTarget
         when (id) {
             "url" -> openUrlInput()
             "tabs" -> openTabSwitcher()
@@ -522,7 +569,62 @@ class MainActivity : AppCompatActivity() {
             "nav_mode" -> toggleNavMode()
             "night" -> toggleNightMode()
             "settings" -> openSettings()
+            "ctx_open_new" -> {
+                if (target?.hasLink == true) {
+                    tabManager.createTab(target.href)
+                    syncActiveTabUi()
+                }
+            }
+            "ctx_open_bg" -> {
+                if (target?.hasLink == true) {
+                    tabManager.createBackgroundTab(target.href)
+                    addressBar.setTabCount(tabManager.count())
+                    toast("Opened in bg tab [${tabManager.count()}]")
+                }
+            }
+            "ctx_copy_link" -> {
+                if (target?.hasLink == true) copyToClipboard("Link", target.href)
+            }
+            "ctx_bm_link" -> {
+                if (target?.hasLink == true) {
+                    db.addBookmark(target.text.ifBlank { UrlNormalizer.displayHost(target.href) }, target.href)
+                    toast("Link bookmarked")
+                }
+            }
+            "ctx_open_img" -> {
+                if (target?.hasImage == true) {
+                    tabManager.createTab(target.imgSrc)
+                    syncActiveTabUi()
+                }
+            }
+            "ctx_copy_img" -> {
+                if (target?.hasImage == true) copyToClipboard("Image URL", target.imgSrc)
+            }
+            "ctx_zoom" -> cycleQuickZoom()
+            "ctx_reflow" -> {
+                prefs.singleColumn = !prefs.singleColumn
+                applyGlobalThemeAndSettings()
+                toast(if (prefs.singleColumn) "Single Column ON" else "Single Column OFF")
+            }
+            "ctx_reload" -> reloadOrStopActiveTab()
+            "ctx_copy_page" -> {
+                activeTab()?.url?.let { copyToClipboard("Page URL", it) }
+            }
         }
+    }
+
+    private fun cycleQuickZoom() {
+        val steps = listOf(85, 100, 120, 140)
+        val nextIdx = (steps.indexOf(prefs.textZoom) + 1) % steps.size
+        prefs.textZoom = steps[nextIdx]
+        applyGlobalThemeAndSettings()
+        toast("Zoom: ${prefs.textZoom}%")
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, text))
+        toast("$label copied")
     }
 
     private fun openUrlInput() {
@@ -678,10 +780,11 @@ class MainActivity : AppCompatActivity() {
         fun buildRows(): List<ListOverlayView.RowItem> = listOf(
             ListOverlayView.RowItem("nav", "Nav Mode", "D-Pad navigation style", prefs.navMode.label),
             ListOverlayView.RowItem("night", "Night Mode", "Dark UI + inverted pages", if (prefs.nightMode) "ON" else "OFF"),
-            ListOverlayView.RowItem("zoom", "Text Size", "Page font scaling", "${prefs.textZoom}%"),
+            ListOverlayView.RowItem("zoom", "Text Size", "Page font scaling (key 5)", "${prefs.textZoom}%"),
+            ListOverlayView.RowItem("reflow", "Single Column", "Wrap wide pages to screen", if (prefs.singleColumn) "ON" else "OFF"),
             ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
             ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
-            ListOverlayView.RowItem("scroll28", "2/8 Page Scroll", "Fast page up/down keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
+            ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", "4-way fast page scroll keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
             ListOverlayView.RowItem("sysnav", "Bottom Bar", "Softkey & nav bar mode", prefs.bottomBarMode.label)
         )
 
@@ -699,10 +802,11 @@ class MainActivity : AppCompatActivity() {
                     }
                     "night" -> prefs.nightMode = !prefs.nightMode
                     "zoom" -> {
-                        val steps = listOf(75, 90, 100, 115, 130, 150)
+                        val steps = listOf(85, 100, 120, 140)
                         val nextIdx = (steps.indexOf(prefs.textZoom) + 1) % steps.size
                         prefs.textZoom = steps[nextIdx]
                     }
+                    "reflow" -> prefs.singleColumn = !prefs.singleColumn
                     "ua" -> {
                         val modes = UserAgentMode.entries
                         val nextIdx = (modes.indexOf(prefs.userAgentMode) + 1) % modes.size
@@ -864,7 +968,13 @@ class MainActivity : AppCompatActivity() {
         navController.setMode(prefs.navMode)
 
         for (tab in tabManager.allTabs()) {
-            tab.webView.applySettings(night, prefs.textZoom, prefs.userAgentMode, prefs.blockImages)
+            tab.webView.applySettings(
+                night,
+                prefs.textZoom,
+                prefs.userAgentMode,
+                prefs.blockImages,
+                prefs.singleColumn
+            )
         }
         updateSoftkeyLabels()
     }

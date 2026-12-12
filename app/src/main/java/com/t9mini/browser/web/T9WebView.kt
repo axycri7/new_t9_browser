@@ -41,6 +41,7 @@ class T9WebView @JvmOverloads constructor(
         private set
 
     private var nightModeEnabled: Boolean = false
+    private var singleColumnEnabled: Boolean = true
     private val defaultUserAgent: String = settings.userAgentString
     private val navScript: String by lazy {
         context.assets.open("nav_engine.js").bufferedReader().use { it.readText() }
@@ -93,11 +94,13 @@ class T9WebView @JvmOverloads constructor(
             override fun onPageCommitVisible(view: WebView, url: String) {
                 injectNavEngine()
                 applyNightModeJs(nightModeEnabled)
+                applySingleColumnJs(singleColumnEnabled)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 injectNavEngine()
                 applyNightModeJs(nightModeEnabled)
+                applySingleColumnJs(singleColumnEnabled)
                 listener?.onPageFinished(url, view.title.orEmpty())
             }
         }
@@ -121,20 +124,29 @@ class T9WebView @JvmOverloads constructor(
         nightMode: Boolean,
         textZoomPercent: Int,
         uaMode: UserAgentMode,
-        blockImages: Boolean
+        blockImages: Boolean,
+        singleColumn: Boolean
     ) {
         nightModeEnabled = nightMode
+        singleColumnEnabled = singleColumn
         setBackgroundColor(if (nightMode) Color.parseColor("#121418") else Color.WHITE)
         settings.textZoom = textZoomPercent.coerceIn(75, 160)
         settings.userAgentString = uaMode.uaString ?: defaultUserAgent
+        settings.useWideViewPort = !singleColumn
         settings.loadsImagesAutomatically = !blockImages
         settings.blockNetworkImage = blockImages
         applyNightModeJs(nightMode)
+        applySingleColumnJs(singleColumn)
     }
 
     fun applyNightModeJs(enabled: Boolean) {
         nightModeEnabled = enabled
         evaluateJavascript("if (window.__t9Nav) window.__t9Nav.setNightMode($enabled);", null)
+    }
+
+    fun applySingleColumnJs(enabled: Boolean) {
+        singleColumnEnabled = enabled
+        evaluateJavascript("if (window.__t9Nav) window.__t9Nav.setSingleColumn($enabled);", null)
     }
 
     fun clearFocusRing() {

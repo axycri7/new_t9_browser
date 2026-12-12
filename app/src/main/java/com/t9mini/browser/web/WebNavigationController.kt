@@ -1,38 +1,55 @@
 package com.t9mini.browser.web
 
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
-import org.json.JSONObject
 
 /**
- * Coordinates both Hybrid Virtual Pointer mode and Spatial Focus Jump mode
- * for non-touch T9 phones.
+ * Coordinates both Hybrid Virtual Pointer mode (Opera Mini 8 tap-jump + hold-glide)
+ * and Spatial Focus Jump mode, plus 4-way page scroll (2/8/4/6), quick zoom (5),
+ * and link context menu triggers (1 key or Center long-press).
  */
 class WebNavigationController(
     private val pointerOverlay: PointerOverlayView,
-    private val onCenterLabelUpdate: (String) -> Unit
+    private val onCenterLabelUpdate: (String) -> Unit,
+    private val onContextMenuRequested: (WebTargetInfo?) -> Unit,
+    private val onQuickZoomRequested: () -> Unit
 ) {
     private var navMode: NavMode = NavMode.POINTER
     private var webView: T9WebView? = null
+    private var focusedTarget: WebTargetInfo? = null
     var pageScrollKeysEnabled: Boolean = true
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var centerPressed: Boolean = false
+    private var centerLongPressFired: Boolean = false
+    private val centerLongPressRunnable = Runnable {
+        if (centerPressed) {
+            centerLongPressFired = true
+            requestContextMenuForCurrentTarget()
+        }
+    }
+
     init {
-        pointerOverlay.onHoverKindChanged = { kind ->
-            onCenterLabelUpdate(labelForKind(kind))
+        pointerOverlay.onTargetChanged = { target ->
+            onCenterLabelUpdate(labelForKind(target?.kind))
         }
     }
 
     fun setMode(mode: NavMode) {
         navMode = mode
+        cancelCenterPress()
         if (mode == NavMode.POINTER) {
+            focusedTarget = null
             webView?.clearFocusRing()
             pointerOverlay.visibility = View.VISIBLE
             pointerOverlay.clearSnap()
             onCenterLabelUpdate("Click")
         } else {
-            pointerOverlay.stopMove()
+            pointerOverlay.stopAllMotion()
             pointerOverlay.clearSnap()
             pointerOverlay.visibility = View.GONE
             onCenterLabelUpdate("Select")
@@ -43,66 +60,143 @@ class WebNavigationController(
 
     fun attachWebView(view: T9WebView?, isSpeedDial: Boolean) {
         webView = view
+        focusedTarget = null
+        cancelCenterPress()
         pointerOverlay.attachWebView(view)
         if (isSpeedDial || view == null) {
-            pointerOverlay.stopMove()
+            pointerOverlay.stopAllMotion()
             pointerOverlay.visibility = View.GONE
         } else {
             setMode(navMode)
         }
     }
 
-    fun handleKeyEvent(key: LogicalKey, action: Int): Boolean {
+    fun handleKeyEvent(key: LogicalKey, action: Int, repeatCount: Int = 0): Boolean {
         val wv = webView ?: return false
 
-        // Optional Opera Mini classic 2 / 8 fast page scroll when not editing text
-        if (pageScrollKeysEnabled && action == KeyEvent.ACTION_DOWN) {
-            if (key == LogicalKey.DIGIT_2) {
-                val step = (wv.height * 0.78f).toInt().coerceAtLeast(100)
-                wv.scrollTo(wv.scrollX, (wv.scrollY - step).coerceAtLeast(0))
+        // Classic Opera Mini 8 keypad shortcuts on webpages (when not editing text):
+        // '1' -> Link / Page Context Menu; '5' -> Quick Zoom; '2/8/4/6' -> 4-way page scroll
+        if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
+            if (key == LogicalKey.DIGIT_1) {
+                requestContextMenuForCurrentTarget()
                 return true
             }
-            if (key == LogicalKey.DIGIT_8) {
-                val step = (wv.height * 0.78f).toInt().coerceAtLeast(100)
-                wv.scrollTo(wv.scrollX, wv.scrollY + step)
+            if (key == LogicalKey.DIGIT_5) {
+                onQuickZoomRequested()
                 return true
             }
         }
+        if (key == LogicalKey.DIGIT_1 || key == LogicalKey.DIGIT_5) {
+            return true
+        }
+
+        if (pageScrollKeysEnabled && action == KeyEvent.ACTION_DOWN) {
+            val stepY = (wv.height * 0.78f).toInt().coerceAtLeast(100)
+            val stepX = (wv.width * 0.55f).toInt().coerceAtLeast(80)
+            when (key) {
+                LogicalKey.DIGIT_2 -> {
+                    wv.scrollTo(wv.scrollX, (wv.scrollY - stepY).coerceAtLeast(0))
+                    return true
+                }
+                LogicalKey.DIGIT_8 -> {
+                    wv.scrollTo(wv.scrollX, wv.scrollY + stepY)
+                    return true
+                }
+                LogicalKey.DIGIT_4 -> {
+                    wv.scrollTo((wv.scrollX - stepX).coerceAtLeast(0), wv.scrollY)
+                    return true
+                }
+                LogicalKey.DIGIT_6 -> {
+                    wv.scrollTo(wv.scrollX + stepX, wv.scrollY)
+                    return true
+                }
+                else -> Unit
+            }
+        }
+
+        // Center key supports short-press activate AND long-press context menu in both modes
+        if (key == LogicalKey.CENTER) {
+            return handleCenterKey(wv, action, repeatCount)
+        }
 
         return if (navMode == NavMode.POINTER) {
-            handlePointerKey(key, action)
+            handlePointerKey(key, action, repeatCount)
         } else {
             handleFocusJumpKey(wv, key, action)
         }
     }
 
-    private fun handlePointerKey(key: LogicalKey, action: Int): Boolean {
+    private fun handleCenterKey(wv: T9WebView, action: Int, repeatCount: Int): Boolean {
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (repeatCount == 0) {
+                centerPressed = true
+                centerLongPressFired = false
+                handler.removeCallbacks(centerLongPressRunnable)
+                handler.postDelayed(centerLongPressRunnable, LONG_PRESS_MS)
+            }
+            return true
+        }
+        if (action == KeyEvent.ACTION_UP) {
+            val firedLong = centerLongPressFired
+            cancelCenterPress()
+            if (!firedLong) {
+                if (navMode == NavMode.POINTER) {
+                    pointerOverlay.stopAllMotion()
+                    pointerOverlay.clickCurrentPosition()
+                } else {
+                    wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.activateFocused() : '{\"found\":false}'") { raw ->
+                        handleFocusActivationResult(wv, raw)
+                    }
+                }
+            }
+            return true
+        }
+        return true
+    }
+
+    private fun cancelCenterPress() {
+        centerPressed = false
+        centerLongPressFired = false
+        handler.removeCallbacks(centerLongPressRunnable)
+    }
+
+    private fun requestContextMenuForCurrentTarget() {
+        val wv = webView ?: return
+        if (navMode == NavMode.POINTER) {
+            pointerOverlay.stopAllMotion()
+            pointerOverlay.probeTargetNow { target ->
+                onContextMenuRequested(target)
+            }
+        } else {
+            wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.getFocusedTarget() : '{\"found\":false}'") { raw ->
+                val target = WebTargetInfo.parseFromJs(raw) ?: focusedTarget
+                focusedTarget = target
+                onContextMenuRequested(target)
+            }
+        }
+    }
+
+    private fun handlePointerKey(key: LogicalKey, action: Int, repeatCount: Int): Boolean {
+        val isRepeat = repeatCount > 0
         return when (key) {
             LogicalKey.UP -> {
-                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.startMove(0, -1)
-                else if (action == KeyEvent.ACTION_UP) pointerOverlay.stopMove()
+                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.onDirectionDown(0, -1, isRepeat)
+                else if (action == KeyEvent.ACTION_UP) pointerOverlay.onDirectionUp()
                 true
             }
             LogicalKey.DOWN -> {
-                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.startMove(0, 1)
-                else if (action == KeyEvent.ACTION_UP) pointerOverlay.stopMove()
+                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.onDirectionDown(0, 1, isRepeat)
+                else if (action == KeyEvent.ACTION_UP) pointerOverlay.onDirectionUp()
                 true
             }
             LogicalKey.LEFT -> {
-                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.startMove(-1, 0)
-                else if (action == KeyEvent.ACTION_UP) pointerOverlay.stopMove()
+                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.onDirectionDown(-1, 0, isRepeat)
+                else if (action == KeyEvent.ACTION_UP) pointerOverlay.onDirectionUp()
                 true
             }
             LogicalKey.RIGHT -> {
-                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.startMove(1, 0)
-                else if (action == KeyEvent.ACTION_UP) pointerOverlay.stopMove()
-                true
-            }
-            LogicalKey.CENTER -> {
-                if (action == KeyEvent.ACTION_DOWN) {
-                    pointerOverlay.stopMove()
-                    pointerOverlay.clickCurrentPosition()
-                }
+                if (action == KeyEvent.ACTION_DOWN) pointerOverlay.onDirectionDown(1, 0, isRepeat)
+                else if (action == KeyEvent.ACTION_UP) pointerOverlay.onDirectionUp()
                 true
             }
             else -> false
@@ -112,46 +206,32 @@ class WebNavigationController(
     private fun handleFocusJumpKey(wv: T9WebView, key: LogicalKey, action: Int): Boolean {
         if (action != KeyEvent.ACTION_DOWN) {
             return key == LogicalKey.UP || key == LogicalKey.DOWN ||
-                key == LogicalKey.LEFT || key == LogicalKey.RIGHT || key == LogicalKey.CENTER
+                key == LogicalKey.LEFT || key == LogicalKey.RIGHT
         }
         val dir = when (key) {
             LogicalKey.UP -> "up"
             LogicalKey.DOWN -> "down"
             LogicalKey.LEFT -> "left"
             LogicalKey.RIGHT -> "right"
-            LogicalKey.CENTER -> {
-                wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.activateFocused() : '{\"found\":false}'") { raw ->
-                    handleFocusActivationResult(wv, raw)
-                }
-                return true
-            }
             else -> return false
         }
-        wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.moveFocus('$dir') : 'none'") { raw ->
-            onCenterLabelUpdate(labelForKind(raw?.trim('"')))
+        wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.moveFocus('$dir') : '{\"found\":false}'") { raw ->
+            val target = WebTargetInfo.parseFromJs(raw)
+            focusedTarget = target
+            onCenterLabelUpdate(labelForKind(target?.kind))
         }
         return true
     }
 
     private fun handleFocusActivationResult(wv: T9WebView, raw: String?) {
-        if (raw.isNullOrBlank() || raw == "null") return
-        try {
-            val unquoted = if (raw.startsWith("\"") && raw.endsWith("\"")) {
-                JSONObject("{\"v\":$raw}").getString("v")
-            } else {
-                raw
-            }
-            val obj = JSONObject(unquoted)
-            if (!obj.optBoolean("found", false)) return
-            val kind = obj.optString("kind", "none")
-            onCenterLabelUpdate(labelForKind(kind))
-            if (kind == "input") {
-                val density = wv.resources.displayMetrics.density.coerceAtLeast(1f)
-                val x = (obj.optDouble("cx", 0.0).toFloat() * density).coerceIn(1f, wv.width.toFloat().coerceAtLeast(1f))
-                val y = (obj.optDouble("cy", 0.0).toFloat() * density).coerceIn(1f, wv.height.toFloat().coerceAtLeast(1f))
-                wv.dispatchSyntheticTap(x, y, expectTextInput = true)
-            }
-        } catch (_: Exception) {
+        val target = WebTargetInfo.parseFromJs(raw) ?: return
+        focusedTarget = target
+        onCenterLabelUpdate(labelForKind(target.kind))
+        if (target.kind == "input") {
+            val density = wv.resources.displayMetrics.density.coerceAtLeast(1f)
+            val x = (target.cxCss * density).coerceIn(1f, wv.width.toFloat().coerceAtLeast(1f))
+            val y = (target.cyCss * density).coerceIn(1f, wv.height.toFloat().coerceAtLeast(1f))
+            wv.dispatchSyntheticTap(x, y, expectTextInput = true)
         }
     }
 
@@ -159,5 +239,9 @@ class WebNavigationController(
         "input" -> "Input"
         "link", "button" -> "Open"
         else -> if (navMode == NavMode.POINTER) "Click" else "Select"
+    }
+
+    companion object {
+        private const val LONG_PRESS_MS = 450L
     }
 }

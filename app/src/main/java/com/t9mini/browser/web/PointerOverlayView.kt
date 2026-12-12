@@ -10,18 +10,17 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Choreographer
-import android.view.MotionEvent
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
-import org.json.JSONObject
 
 /**
- * Opera Mini 8 style hybrid virtual pointer overlay.
- * - Smooth 60fps accelerated movement on D-pad hold
- * - Auto-scrolls the underlying WebView when pointer nears screen edge
- * - Magnetically snaps to nearby links/inputs via nav_engine.js and draws crisp highlight
- * - Dispatches real MotionEvent taps to WebView on DPAD_CENTER
+ * Opera Mini 8 style hybrid virtual pointer overlay:
+ * - Short D-pad tap (<190ms): smart directional jump straight to the next link/input center
+ *   (or smooth 40% scroll when no link exists in that direction).
+ * - Long D-pad hold (>=190ms): 60fps accelerated free-pointer glide + edge auto-scrolling,
+ *   followed by magnetic snap on release.
+ * - Exposes [currentTarget] metadata (href/text/imgSrc) for link context menus.
  */
 class PointerOverlayView @JvmOverloads constructor(
     context: Context,
@@ -33,21 +32,32 @@ class PointerOverlayView @JvmOverloads constructor(
     var pointerY: Float = -1f
         private set
 
-    private var dxDir: Int = 0
-    private var dyDir: Int = 0
+    var currentTarget: WebTargetInfo? = null
+        private set
+
+    private var pendingDx: Int = 0
+    private var pendingDy: Int = 0
+    private var isHoldingGlide: Boolean = false
     private var holdStartMs: Long = 0L
     private var lastFrameMs: Long = 0L
-    private var isAnimating: Boolean = false
 
     private var snapRect: RectF? = null
-    private var snapKind: String = "none"
     private var snapTargetX: Float = -1f
     private var snapTargetY: Float = -1f
 
     private var targetWebView: T9WebView? = null
-    var onHoverKindChanged: ((String) -> Unit)? = null
+    var onTargetChanged: ((WebTargetInfo?) -> Unit)? = null
 
     private val snapProbeRunnable = Runnable { probeSnapTarget() }
+    private val enterHoldGlideRunnable = Runnable {
+        if (pendingDx != 0 || pendingDy != 0) {
+            isHoldingGlide = true
+            holdStartMs = SystemClock.uptimeMillis()
+            lastFrameMs = holdStartMs
+            clearSnap()
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
 
     private val cursorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -71,8 +81,8 @@ class PointerOverlayView @JvmOverloads constructor(
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!isAnimating || (dxDir == 0 && dyDir == 0)) {
-                isAnimating = false
+            if (!isHoldingGlide || (pendingDx == 0 && pendingDy == 0)) {
+                isHoldingGlide = false
                 return
             }
             val now = SystemClock.uptimeMillis()
@@ -80,10 +90,10 @@ class PointerOverlayView @JvmOverloads constructor(
             lastFrameMs = now
 
             val heldSec = ((now - holdStartMs) / 1000f).coerceIn(0f, 1.2f)
-            val speedDpPerSec = 110f + heldSec * 240f
+            val speedDpPerSec = 115f + heldSec * 250f
             val stepPx = dp(speedDpPerSec) * dtSec
 
-            moveBy(dxDir * stepPx, dyDir * stepPx)
+            moveBy(pendingDx * stepPx, pendingDy * stepPx)
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -95,44 +105,55 @@ class PointerOverlayView @JvmOverloads constructor(
 
     fun attachWebView(webView: T9WebView?) {
         targetWebView = webView
+        stopAllMotion()
         clearSnap()
         invalidate()
     }
 
-    fun centerPointer() {
-        if (width > 0 && height > 0) {
-            pointerX = width * 0.5f
-            pointerY = height * 0.35f
-            clearSnap()
-            invalidate()
-        }
-    }
-
-    fun startMove(dx: Int, dy: Int) {
+    fun onDirectionDown(dx: Int, dy: Int, isRepeat: Boolean) {
         ensureInitialized()
-        if (dxDir == dx && dyDir == dy && isAnimating) return
-        dxDir = dx
-        dyDir = dy
-        holdStartMs = SystemClock.uptimeMillis()
-        lastFrameMs = holdStartMs
+        if (isRepeat) {
+            // Hardware key repeat immediately promotes into smooth hold-glide
+            if (!isHoldingGlide && (dx != 0 || dy != 0)) {
+                pendingDx = dx
+                pendingDy = dy
+                removeCallbacks(enterHoldGlideRunnable)
+                enterHoldGlideRunnable.run()
+            }
+            return
+        }
+        if (pendingDx == dx && pendingDy == dy && isHoldingGlide) return
+        pendingDx = dx
+        pendingDy = dy
+        isHoldingGlide = false
         removeCallbacks(snapProbeRunnable)
-        clearSnap()
+        removeCallbacks(enterHoldGlideRunnable)
+        postDelayed(enterHoldGlideRunnable, HOLD_THRESHOLD_MS)
+    }
 
-        // Immediate crisp tap step so quick D-pad presses feel snappy
-        moveBy(dx * dp(8f), dy * dp(8f))
+    fun onDirectionUp() {
+        val dx = pendingDx
+        val dy = pendingDy
+        val wasGliding = isHoldingGlide
+        pendingDx = 0
+        pendingDy = 0
+        isHoldingGlide = false
+        removeCallbacks(enterHoldGlideRunnable)
 
-        if (!isAnimating) {
-            isAnimating = true
-            Choreographer.getInstance().postFrameCallback(frameCallback)
+        if (wasGliding) {
+            removeCallbacks(snapProbeRunnable)
+            postDelayed(snapProbeRunnable, 60L)
+        } else if (dx != 0 || dy != 0) {
+            performSmartTapJump(dx, dy)
         }
     }
 
-    fun stopMove() {
-        dxDir = 0
-        dyDir = 0
-        isAnimating = false
+    fun stopAllMotion() {
+        pendingDx = 0
+        pendingDy = 0
+        isHoldingGlide = false
+        removeCallbacks(enterHoldGlideRunnable)
         removeCallbacks(snapProbeRunnable)
-        postDelayed(snapProbeRunnable, 70L)
     }
 
     fun clickCurrentPosition() {
@@ -140,7 +161,58 @@ class PointerOverlayView @JvmOverloads constructor(
         ensureInitialized()
         val clickX = if (snapRect != null && snapTargetX >= 0f) snapTargetX else pointerX
         val clickY = if (snapRect != null && snapTargetY >= 0f) snapTargetY else pointerY
-        wv.dispatchSyntheticTap(clickX, clickY, expectTextInput = (snapKind == "input"))
+        wv.dispatchSyntheticTap(clickX, clickY, expectTextInput = (currentTarget?.kind == "input"))
+    }
+
+    fun probeTargetNow(callback: (WebTargetInfo?) -> Unit) {
+        val wv = targetWebView
+        if (wv == null || visibility != VISIBLE) {
+            callback(currentTarget)
+            return
+        }
+        ensureInitialized()
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val cssX = pointerX / density
+        val cssY = pointerY / density
+        wv.evaluateJavascript(
+            "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, 18) : '{\"found\":false}'"
+        ) { raw ->
+            val target = WebTargetInfo.parseFromJs(raw)
+            applyTargetVisual(target, density, movePointerToCenter = false)
+            callback(target)
+        }
+    }
+
+    private fun performSmartTapJump(dx: Int, dy: Int) {
+        val wv = targetWebView ?: return
+        ensureInitialized()
+        val dir = when {
+            dy < 0 -> "up"
+            dy > 0 -> "down"
+            dx < 0 -> "left"
+            else -> "right"
+        }
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val cssX = pointerX / density
+        val cssY = pointerY / density
+
+        wv.evaluateJavascript(
+            "window.__t9Nav ? window.__t9Nav.findDirectionalTarget($cssX, $cssY, '$dir') : '{\"found\":false}'"
+        ) { raw ->
+            val target = WebTargetInfo.parseFromJs(raw)
+            if (target != null) {
+                applyTargetVisual(target, density, movePointerToCenter = true)
+            } else {
+                // No interactive target ahead in viewport -> scroll smoothly and re-probe
+                clearSnap()
+                val stepY = (wv.height * 0.42f).toInt().coerceAtLeast(80)
+                val stepX = (wv.width * 0.35f).toInt().coerceAtLeast(60)
+                val targetY = (wv.scrollY + dy * stepY).coerceAtLeast(0)
+                val targetX = (wv.scrollX + dx * stepX).coerceAtLeast(0)
+                wv.scrollTo(targetX, targetY)
+                postDelayed(snapProbeRunnable, 80L)
+            }
+        }
     }
 
     private fun moveBy(dx: Float, dy: Float) {
@@ -148,8 +220,8 @@ class PointerOverlayView @JvmOverloads constructor(
         val h = height.toFloat().coerceAtLeast(1f)
         val edgeZone = dp(18f)
 
-        var nx = pointerX + dx
-        var ny = pointerY + dy
+        val nx = pointerX + dx
+        val ny = pointerY + dy
         var scrollX = 0
         var scrollY = 0
 
@@ -185,58 +257,47 @@ class PointerOverlayView @JvmOverloads constructor(
         val density = resources.displayMetrics.density.coerceAtLeast(1f)
         val cssX = pointerX / density
         val cssY = pointerY / density
-        val radiusCss = 16f
 
         wv.evaluateJavascript(
-            "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, $radiusCss) : '{\"found\":false}'"
+            "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, 16) : '{\"found\":false}'"
         ) { raw ->
-            parseSnapResult(raw, density)
+            val target = WebTargetInfo.parseFromJs(raw)
+            applyTargetVisual(target, density, movePointerToCenter = false)
         }
     }
 
-    private fun parseSnapResult(raw: String?, density: Float) {
-        if (raw.isNullOrBlank() || raw == "null") {
+    private fun applyTargetVisual(target: WebTargetInfo?, density: Float, movePointerToCenter: Boolean) {
+        if (target == null) {
             clearSnap()
             return
         }
-        try {
-            val unquoted = if (raw.startsWith("\"") && raw.endsWith("\"")) {
-                JSONObject("{\"v\":$raw}").getString("v")
-            } else {
-                raw
-            }
-            val obj = JSONObject(unquoted)
-            if (!obj.optBoolean("found", false)) {
-                clearSnap()
-                return
-            }
-            val left = obj.optDouble("left", 0.0).toFloat() * density
-            val top = obj.optDouble("top", 0.0).toFloat() * density
-            val right = obj.optDouble("right", 0.0).toFloat() * density
-            val bottom = obj.optDouble("bottom", 0.0).toFloat() * density
-            val cx = obj.optDouble("cx", 0.0).toFloat() * density
-            val cy = obj.optDouble("cy", 0.0).toFloat() * density
-            val kind = obj.optString("kind", "link")
+        val left = target.leftCss * density
+        val top = target.topCss * density
+        val right = target.rightCss * density
+        val bottom = target.bottomCss * density
+        val cx = (target.cxCss * density).coerceIn(dp(4f), (width - dp(4f)).coerceAtLeast(dp(4f)))
+        val cy = (target.cyCss * density).coerceIn(dp(4f), (height - dp(4f)).coerceAtLeast(dp(4f)))
 
-            snapRect = RectF(left, top, right, bottom)
-            snapKind = kind
-            snapTargetX = cx.coerceIn(0f, width.toFloat())
-            snapTargetY = cy.coerceIn(0f, height.toFloat())
-            onHoverKindChanged?.invoke(kind)
-            invalidate()
-        } catch (_: Exception) {
-            clearSnap()
+        currentTarget = target
+        snapRect = RectF(left, top, right, bottom)
+        snapTargetX = cx
+        snapTargetY = cy
+        if (movePointerToCenter) {
+            pointerX = cx
+            pointerY = cy
         }
+        onTargetChanged?.invoke(target)
+        invalidate()
     }
 
     fun clearSnap() {
-        val changed = snapRect != null || snapKind != "none"
+        val changed = snapRect != null || currentTarget != null
         snapRect = null
-        snapKind = "none"
+        currentTarget = null
         snapTargetX = -1f
         snapTargetY = -1f
         if (changed) {
-            onHoverKindChanged?.invoke("none")
+            onTargetChanged?.invoke(null)
             invalidate()
         }
     }
@@ -289,4 +350,8 @@ class PointerOverlayView @JvmOverloads constructor(
 
     private fun dp(value: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics)
+
+    companion object {
+        private const val HOLD_THRESHOLD_MS = 190L
+    }
 }
