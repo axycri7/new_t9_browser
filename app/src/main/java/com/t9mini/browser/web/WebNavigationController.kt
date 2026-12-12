@@ -8,9 +8,8 @@ import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
 /**
- * Coordinates both Hybrid Virtual Pointer mode (Opera Mini 8 tap-jump + hold-glide)
- * and Spatial Focus Jump mode, plus 4-way page scroll (2/8/4/6), quick zoom (5),
- * and link context menu triggers (1 key or Center long-press).
+ * Coordinates pure free-moving Virtual Pointer mode and Spatial Focus Jump mode,
+ * plus 4-way page scroll (2/8/4/6), quick zoom (5), and context menu triggers (1 or long-press OK).
  */
 class WebNavigationController(
     private val pointerOverlay: PointerOverlayView,
@@ -35,9 +34,6 @@ class WebNavigationController(
     }
 
     init {
-        pointerOverlay.onTargetChanged = { target ->
-            onCenterLabelUpdate(labelForKind(target?.kind))
-        }
         pointerOverlay.onTopBoundaryUp = {
             onTopBoundaryUp()
         }
@@ -50,11 +46,9 @@ class WebNavigationController(
             focusedTarget = null
             webView?.clearFocusRing()
             pointerOverlay.visibility = View.VISIBLE
-            pointerOverlay.clearSnap()
             onCenterLabelUpdate("Click")
         } else {
             pointerOverlay.stopAllMotion()
-            pointerOverlay.clearSnap()
             pointerOverlay.visibility = View.GONE
             onCenterLabelUpdate("Select")
         }
@@ -169,7 +163,7 @@ class WebNavigationController(
         val wv = webView ?: return
         if (navMode == NavMode.POINTER) {
             pointerOverlay.stopAllMotion()
-            pointerOverlay.probeTargetNow { target ->
+            pointerOverlay.probeTargetAtPointer { target ->
                 onContextMenuRequested(target)
             }
         } else {

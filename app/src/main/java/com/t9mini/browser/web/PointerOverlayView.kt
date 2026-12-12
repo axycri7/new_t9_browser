@@ -5,22 +5,18 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.View
-import androidx.core.content.ContextCompat
-import com.t9mini.browser.R
 
 /**
- * Opera Mini 8 style hybrid virtual pointer overlay:
- * - Short D-pad tap (<190ms): smart directional jump straight to the next link/input center
- *   (or smooth 40% scroll when no link exists in that direction).
- * - Long D-pad hold (>=190ms): 60fps accelerated free-pointer glide + edge auto-scrolling,
- *   followed by magnetic snap on release.
- * - Exposes [currentTarget] metadata (href/text/imgSrc) for link context menus.
+ * Pure free-moving virtual mouse cursor overlay (no snapping or focus boxes —
+ * spatial link jumping belongs exclusively to Focus mode).
+ * - Immediate small step on D-pad press + smooth 60fps accelerated glide while held
+ * - Edge auto-scrolling when approaching viewport borders
+ * - Clicks the exact pixel under the cursor tip
  */
 class PointerOverlayView @JvmOverloads constructor(
     context: Context,
@@ -32,33 +28,14 @@ class PointerOverlayView @JvmOverloads constructor(
     var pointerY: Float = -1f
         private set
 
-    var currentTarget: WebTargetInfo? = null
-        private set
-
-    private var pendingDx: Int = 0
-    private var pendingDy: Int = 0
-    private var isHoldingGlide: Boolean = false
+    private var activeDx: Int = 0
+    private var activeDy: Int = 0
+    private var isGliding: Boolean = false
     private var holdStartMs: Long = 0L
     private var lastFrameMs: Long = 0L
 
-    private var snapRects: List<RectF> = emptyList()
-    private var snapTargetX: Float = -1f
-    private var snapTargetY: Float = -1f
-
     private var targetWebView: T9WebView? = null
-    var onTargetChanged: ((WebTargetInfo?) -> Unit)? = null
     var onTopBoundaryUp: (() -> Unit)? = null
-
-    private val snapProbeRunnable = Runnable { probeSnapTarget() }
-    private val enterHoldGlideRunnable = Runnable {
-        if (pendingDx != 0 || pendingDy != 0) {
-            isHoldingGlide = true
-            holdStartMs = SystemClock.uptimeMillis()
-            lastFrameMs = holdStartMs
-            clearSnap()
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        }
-    }
 
     private val cursorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -70,37 +47,26 @@ class PointerOverlayView @JvmOverloads constructor(
         strokeJoin = Paint.Join.ROUND
         color = Color.BLACK
     }
-    private val snapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = ContextCompat.getColor(context, R.color.focus_fill)
-    }
-    private val snapOuterStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(2.4f)
-        color = Color.parseColor("#CC000000")
-    }
-    private val snapStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = dp(1.5f)
-        color = ContextCompat.getColor(context, R.color.focus_highlight)
-    }
     private val cursorPath = Path()
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (!isHoldingGlide || (pendingDx == 0 && pendingDy == 0)) {
-                isHoldingGlide = false
+            if (!isGliding || (activeDx == 0 && activeDy == 0)) {
+                isGliding = false
                 return
             }
             val now = SystemClock.uptimeMillis()
             val dtSec = ((now - lastFrameMs).coerceIn(1L, 50L)) / 1000f
             lastFrameMs = now
 
-            val heldSec = ((now - holdStartMs) / 1000f).coerceIn(0f, 1.2f)
-            val speedDpPerSec = 115f + heldSec * 250f
-            val stepPx = dp(speedDpPerSec) * dtSec
-
-            moveBy(pendingDx * stepPx, pendingDy * stepPx)
+            // Wait briefly after initial nudge before smooth continuous glide kicks in
+            val elapsedMs = now - holdStartMs
+            if (elapsedMs >= GLIDE_DELAY_MS) {
+                val heldSec = ((elapsedMs - GLIDE_DELAY_MS) / 1000f).coerceIn(0f, 1.1f)
+                val speedDpPerSec = 100f + heldSec * 270f
+                val stepPx = dp(speedDpPerSec) * dtSec
+                moveBy(activeDx * stepPx, activeDy * stepPx)
+            }
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -113,68 +79,49 @@ class PointerOverlayView @JvmOverloads constructor(
     fun attachWebView(webView: T9WebView?) {
         targetWebView = webView
         stopAllMotion()
-        clearSnap()
         invalidate()
     }
 
     fun onDirectionDown(dx: Int, dy: Int, isRepeat: Boolean) {
         ensureInitialized()
         if (isRepeat) {
-            // Hardware key repeat immediately promotes into smooth hold-glide
-            if (!isHoldingGlide && (dx != 0 || dy != 0)) {
-                pendingDx = dx
-                pendingDy = dy
-                removeCallbacks(enterHoldGlideRunnable)
-                enterHoldGlideRunnable.run()
+            if (!isGliding && (dx != 0 || dy != 0)) {
+                startGlide(dx, dy)
             }
             return
         }
-        if (pendingDx == dx && pendingDy == dy && isHoldingGlide) return
-        pendingDx = dx
-        pendingDy = dy
-        isHoldingGlide = false
-        removeCallbacks(snapProbeRunnable)
-        removeCallbacks(enterHoldGlideRunnable)
-        postDelayed(enterHoldGlideRunnable, HOLD_THRESHOLD_MS)
+        if (dy < 0 && pointerY <= dp(3f) && (targetWebView?.scrollY ?: 0) <= 4) {
+            onTopBoundaryUp?.invoke()
+            return
+        }
+        // Instant crisp nudge on press, then smooth accelerated glide if held
+        moveBy(dx * dp(TAP_STEP_DP), dy * dp(TAP_STEP_DP))
+        startGlide(dx, dy)
     }
 
     fun onDirectionUp() {
-        val dx = pendingDx
-        val dy = pendingDy
-        val wasGliding = isHoldingGlide
-        pendingDx = 0
-        pendingDy = 0
-        isHoldingGlide = false
-        removeCallbacks(enterHoldGlideRunnable)
-
-        if (wasGliding) {
-            removeCallbacks(snapProbeRunnable)
-            postDelayed(snapProbeRunnable, 60L)
-        } else if (dx != 0 || dy != 0) {
-            performSmartTapJump(dx, dy)
-        }
+        stopAllMotion()
     }
 
     fun stopAllMotion() {
-        pendingDx = 0
-        pendingDy = 0
-        isHoldingGlide = false
-        removeCallbacks(enterHoldGlideRunnable)
-        removeCallbacks(snapProbeRunnable)
+        activeDx = 0
+        activeDy = 0
+        isGliding = false
     }
 
     fun clickCurrentPosition() {
         val wv = targetWebView ?: return
         ensureInitialized()
-        val clickX = if (snapRects.isNotEmpty() && snapTargetX >= 0f) snapTargetX else pointerX
-        val clickY = if (snapRects.isNotEmpty() && snapTargetY >= 0f) snapTargetY else pointerY
-        wv.dispatchSyntheticTap(clickX, clickY, expectTextInput = (currentTarget?.kind == "input"))
+        wv.dispatchSyntheticTap(pointerX, pointerY, expectTextInput = false)
     }
 
-    fun probeTargetNow(callback: (WebTargetInfo?) -> Unit) {
+    /**
+     * Exact point hit-test (zero snapping) used on-demand for Link/Image Context Menu (key '1' or long-press OK).
+     */
+    fun probeTargetAtPointer(callback: (WebTargetInfo?) -> Unit) {
         val wv = targetWebView
         if (wv == null || visibility != VISIBLE) {
-            callback(currentTarget)
+            callback(null)
             return
         }
         ensureInitialized()
@@ -182,48 +129,21 @@ class PointerOverlayView @JvmOverloads constructor(
         val cssX = pointerX / scale
         val cssY = pointerY / scale
         wv.evaluateJavascript(
-            "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, 18) : '{\"found\":false}'"
+            "window.__t9Nav ? window.__t9Nav.hitTestPoint($cssX, $cssY) : '{\"found\":false}'"
         ) { raw ->
-            val target = WebTargetInfo.parseFromJs(raw)
-            applyTargetVisual(target, scale, movePointerToCenter = false)
-            callback(target)
+            callback(WebTargetInfo.parseFromJs(raw))
         }
     }
 
-    private fun performSmartTapJump(dx: Int, dy: Int) {
-        val wv = targetWebView ?: return
-        ensureInitialized()
-        val dir = when {
-            dy < 0 -> "up"
-            dy > 0 -> "down"
-            dx < 0 -> "left"
-            else -> "right"
-        }
-        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
-        val cssX = pointerX / scale
-        val cssY = pointerY / scale
-
-        wv.evaluateJavascript(
-            "window.__t9Nav ? window.__t9Nav.findDirectionalTarget($cssX, $cssY, '$dir') : '{\"found\":false}'"
-        ) { raw ->
-            val target = WebTargetInfo.parseFromJs(raw)
-            if (target != null) {
-                applyTargetVisual(target, scale, movePointerToCenter = true)
-            } else {
-                // At very top of page pressing UP with no upper link -> notify shell (reveal/focus address bar)
-                if (dy < 0 && wv.scrollY <= 4) {
-                    onTopBoundaryUp?.invoke()
-                    return@evaluateJavascript
-                }
-                // No interactive target ahead in viewport -> scroll smoothly and re-probe
-                clearSnap()
-                val stepY = (wv.height * 0.42f).toInt().coerceAtLeast(80)
-                val stepX = (wv.width * 0.35f).toInt().coerceAtLeast(60)
-                val targetY = (wv.scrollY + dy * stepY).coerceAtLeast(0)
-                val targetX = (wv.scrollX + dx * stepX).coerceAtLeast(0)
-                wv.scrollTo(targetX, targetY)
-                postDelayed(snapProbeRunnable, 80L)
-            }
+    private fun startGlide(dx: Int, dy: Int) {
+        if (activeDx == dx && activeDy == dy && isGliding) return
+        activeDx = dx
+        activeDy = dy
+        holdStartMs = SystemClock.uptimeMillis()
+        lastFrameMs = holdStartMs
+        if (!isGliding) {
+            isGliding = true
+            Choreographer.getInstance().postFrameCallback(frameCallback)
         }
     }
 
@@ -261,64 +181,6 @@ class PointerOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    private fun probeSnapTarget() {
-        val wv = targetWebView ?: return
-        if (visibility != VISIBLE) return
-        ensureInitialized()
-
-        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
-        val cssX = pointerX / scale
-        val cssY = pointerY / scale
-
-        wv.evaluateJavascript(
-            "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, 16) : '{\"found\":false}'"
-        ) { raw ->
-            val target = WebTargetInfo.parseFromJs(raw)
-            applyTargetVisual(target, scale, movePointerToCenter = false)
-        }
-    }
-
-    private fun applyTargetVisual(target: WebTargetInfo?, scale: Float, movePointerToCenter: Boolean) {
-        if (target == null) {
-            clearSnap()
-            return
-        }
-        val padH = dp(1f)
-        val rects = target.rectsCss.map { r ->
-            RectF(
-                r.left * scale - padH,
-                r.top * scale,
-                r.right * scale + padH,
-                r.bottom * scale
-            )
-        }
-        val cx = (target.cxCss * scale).coerceIn(dp(4f), (width - dp(4f)).coerceAtLeast(dp(4f)))
-        val cy = (target.cyCss * scale).coerceIn(dp(4f), (height - dp(4f)).coerceAtLeast(dp(4f)))
-
-        currentTarget = target
-        snapRects = rects
-        snapTargetX = cx
-        snapTargetY = cy
-        if (movePointerToCenter) {
-            pointerX = cx
-            pointerY = cy
-        }
-        onTargetChanged?.invoke(target)
-        invalidate()
-    }
-
-    fun clearSnap() {
-        val changed = snapRects.isNotEmpty() || currentTarget != null
-        snapRects = emptyList()
-        currentTarget = null
-        snapTargetX = -1f
-        snapTargetY = -1f
-        if (changed) {
-            onTargetChanged?.invoke(null)
-            invalidate()
-        }
-    }
-
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (pointerX < 0f || pointerY < 0f) {
@@ -331,17 +193,6 @@ class PointerOverlayView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (visibility != VISIBLE) return
         ensureInitialized()
-
-        if (snapRects.isNotEmpty()) {
-            val radius = dp(2f)
-            for (rect in snapRects) {
-                canvas.drawRoundRect(rect, radius, radius, snapFillPaint)
-            }
-            for (rect in snapRects) {
-                canvas.drawRoundRect(rect, radius, radius, snapOuterStrokePaint)
-                canvas.drawRoundRect(rect, radius, radius, snapStrokePaint)
-            }
-        }
 
         val x = pointerX
         val y = pointerY
@@ -357,8 +208,7 @@ class PointerOverlayView @JvmOverloads constructor(
         cursorPath.lineTo(x + s * 0.85f, y + s * 0.64f)
         cursorPath.close()
 
-        // Always solid white fill + bold black outline for maximum contrast on any background
-        cursorFillPaint.color = Color.WHITE
+        // Solid white fill + bold black outline for maximum contrast on any background
         canvas.drawPath(cursorPath, cursorFillPaint)
         canvas.drawPath(cursorPath, cursorStrokePaint)
     }
@@ -372,6 +222,7 @@ class PointerOverlayView @JvmOverloads constructor(
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics)
 
     companion object {
-        private const val HOLD_THRESHOLD_MS = 190L
+        private const val TAP_STEP_DP = 10f
+        private const val GLIDE_DELAY_MS = 110L
     }
 }

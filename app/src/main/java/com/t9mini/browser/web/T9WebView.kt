@@ -397,7 +397,14 @@ class T9WebView @JvmOverloads constructor(
         @JavascriptInterface
         fun onEditingChanged(editing: Boolean) {
             isEditingText = editing
-            post { listener?.onEditingStateChanged(editing) }
+            post {
+                if (editing) {
+                    requestFocus()
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(this@T9WebView, InputMethodManager.SHOW_IMPLICIT)
+                }
+                listener?.onEditingStateChanged(editing)
+            }
         }
     }
 }

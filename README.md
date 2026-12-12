@@ -14,7 +14,7 @@ Tested and captured on a **Sonim XP3 Plus 5G** (`480×854`):
 
 ## Features
 
-- **Dual Navigation Modes**: Switch between a virtual pointer (`PTR`, tap-to-jump and hold-to-glide with link snapping) and spatial D-Pad link focus (`FOC`).
+- **Dual Navigation Modes**: Switch between a free-moving virtual mouse pointer (`PTR`, click exact cursor tip with edge auto-scroll) and spatial D-Pad link focus (`FOC`).
 - **Single-Column Reading**: Reflows web pages to fit narrow screens without horizontal scrolling.
 - **T9 Keypad Controls**:
   - `2` / `8` / `4` / `6` scrolling, `5` quick zoom (Text Only / Whole Page), `1` or long-press OK for link/image menu, long-press Back to return to Speed Dial.

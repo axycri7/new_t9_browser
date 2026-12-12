@@ -209,126 +209,25 @@
     return res;
   }
 
-  function findSnap(cssX, cssY, radius) {
-    var r = radius || 18;
-    var ox = vvOffX();
-    var oy = vvOffY();
-    var layoutX = cssX + ox;
-    var layoutY = cssY + oy;
-    var direct = document.elementFromPoint(layoutX, layoutY);
-    if (direct) {
-      var cur = direct;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
-        if (cur.matches && cur.matches(SELECTOR) && isVisible(cur)) {
-          var segs = getElementRects(cur);
-          var dr = pickBestRect(segs, layoutX, layoutY) || cur.getBoundingClientRect();
-          var cx = Math.max(dr.left - ox + 2, Math.min(dr.right - ox - 2, cssX));
-          var cy = Math.max(dr.top - oy + 2, Math.min(dr.bottom - oy - 2, cssY));
-          return serializeTarget(cur, cx, cy);
-        }
-        cur = cur.parentElement;
-      }
-      if (direct.tagName && direct.tagName.toLowerCase() === 'img' && direct.src) {
-        return serializeTarget(direct, cssX, cssY);
-      }
-    }
-
-    var els = getInteractiveElements();
-    var best = null;
-    var bestDist = r;
-    var vw = vvWidth();
-    var vh = vvHeight();
-    for (var i = 0; i < els.length; i++) {
-      var segsI = getElementRects(els[i]);
-      for (var sIdx = 0; sIdx < segsI.length; sIdx++) {
-        var rect = segsI[sIdx];
-        var rl = rect.left - ox, rt = rect.top - oy, rr = rect.right - ox, rb = rect.bottom - oy;
-        if (rb < 0 || rt > vh || rr < 0 || rl > vw) {
-          continue;
-        }
-        var nx = Math.max(rl, Math.min(cssX, rr));
-        var ny = Math.max(rt, Math.min(cssY, rb));
-        var dx = cssX - nx;
-        var dy = cssY - ny;
-        var dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = els[i];
-        }
-      }
-    }
-
-    if (!best) return JSON.stringify({ found: false, kind: 'none' });
-    return serializeTarget(best, undefined, undefined, cssX, cssY);
-  }
-
   /**
-   * Smart tap-jump for Hybrid Virtual Pointer:
-   * finds the next interactive element in `dir` within the visible viewport.
+   * Exact point hit-test at (cssX, cssY) with zero snapping — used on-demand for Pointer context menu.
    */
-  function findDirectionalTarget(cssX, cssY, dir) {
-    var els = getInteractiveElements();
+  function hitTestPoint(cssX, cssY) {
     var ox = vvOffX();
     var oy = vvOffY();
-    var vh = vvHeight();
-    var vw = vvWidth();
-
-    var currentEl = null;
     var direct = document.elementFromPoint(cssX + ox, cssY + oy);
-    while (direct && direct !== document.body && direct !== document.documentElement) {
-      if (direct.matches && direct.matches(SELECTOR)) {
-        currentEl = direct;
-        break;
+    if (!direct) return JSON.stringify({ found: false, kind: 'none' });
+    var cur = direct;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.matches && cur.matches(SELECTOR) && isVisible(cur)) {
+        return serializeTarget(cur, cssX, cssY);
       }
-      direct = direct.parentElement;
+      cur = cur.parentElement;
     }
-
-    var bestEl = null;
-    var bestScore = 1e12;
-
-    for (var i = 0; i < els.length; i++) {
-      var cand = els[i];
-      if (cand === currentEl) continue;
-      var segsC = getElementRects(cand);
-      var r = pickBestRect(segsC, cssX + ox, cssY + oy);
-      if (!r) continue;
-      var rl = r.left - ox, rt = r.top - oy, rr = r.right - ox, rb = r.bottom - oy;
-      if (rb <= 2 || rt >= vh - 2 || rr <= 2 || rl >= vw - 2) continue;
-
-      var tx = (rl + rr) / 2;
-      var ty = (rt + rb) / 2;
-      var dx = tx - cssX;
-      var dy = ty - cssY;
-
-      var primary = 0;
-      var ortho = 0;
-      if (dir === 'down') {
-        if (dy <= 4) continue;
-        primary = dy;
-        ortho = Math.abs(dx);
-      } else if (dir === 'up') {
-        if (dy >= -4) continue;
-        primary = -dy;
-        ortho = Math.abs(dx);
-      } else if (dir === 'right') {
-        if (dx <= 4) continue;
-        primary = dx;
-        ortho = Math.abs(dy);
-      } else if (dir === 'left') {
-        if (dx >= -4) continue;
-        primary = -dx;
-        ortho = Math.abs(dy);
-      }
-
-      var score = primary + ortho * 2.2;
-      if (score < bestScore && isNotOccluded(cand, r)) {
-        bestScore = score;
-        bestEl = cand;
-      }
+    if (direct.tagName && direct.tagName.toLowerCase() === 'img' && direct.src) {
+      return serializeTarget(direct, cssX, cssY);
     }
-
-    if (!bestEl) return JSON.stringify({ found: false, kind: 'none' });
-    return serializeTarget(bestEl, undefined, undefined, cssX, cssY);
+    return JSON.stringify({ found: false, kind: 'none' });
   }
 
   function clearFocusRing() {
@@ -559,8 +458,7 @@
   document.addEventListener('focusout', function() { setTimeout(notifyEditing, 50); }, true);
 
   window.__t9Nav = {
-    findSnap: findSnap,
-    findDirectionalTarget: findDirectionalTarget,
+    hitTestPoint: hitTestPoint,
     moveFocus: moveFocus,
     activateFocused: activateFocused,
     getFocusedTarget: getFocusedTarget,
