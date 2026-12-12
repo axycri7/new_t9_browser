@@ -391,7 +391,7 @@ class MainActivity : AppCompatActivity() {
                         activeTab()?.webView?.findNext(false)
                         return true
                     }
-                    LogicalKey.DOWN, LogicalKey.CENTER -> {
+                    LogicalKey.DOWN, LogicalKey.CENTER, LogicalKey.LEFT_SOFTKEY -> {
                         activeTab()?.webView?.findNext(true)
                         return true
                     }
@@ -516,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7"))
 
         menuOverlay.show(items, prefs.nightMode)
-        setSoftkeys("Select", "Select", "Close")
+        setSoftkeys("Select", "", "Close")
     }
 
     private fun handleMenuSelection(id: String) {
@@ -547,7 +547,7 @@ class MainActivity : AppCompatActivity() {
     private fun openUrlInput() {
         editingSpeedDialSlot = -1
         urlInputOverlay.show(activeTab()?.url.orEmpty(), prefs.nightMode)
-        setSoftkeys("Go", "Go", "Cancel")
+        setSoftkeys("Go", "", "Cancel")
     }
 
     private fun openSpeedDialEditor(slot: Int, existing: SpeedDialItem?) {
@@ -557,7 +557,7 @@ class MainActivity : AppCompatActivity() {
             prefs.nightMode,
             "EDIT SPEED DIAL #$slot (Empty=Clear)"
         )
-        setSoftkeys("Save", "Save", "Cancel")
+        setSoftkeys("Save", "", "Cancel")
     }
 
     private fun openFindInPage() {
@@ -566,7 +566,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         findBar.open()
-        setSoftkeys("", "Next", "Close")
+        setSoftkeys("Next", "", "Close")
     }
 
     private fun openBookmarks() {
@@ -687,7 +687,7 @@ class MainActivity : AppCompatActivity() {
             rows = buildRows(),
             night = prefs.nightMode,
             leftActionLabel = "Toggle",
-            centerActionLabel = "Toggle",
+            centerActionLabel = "",
             rightActionLabel = "Done",
             onSelect = { row, _ ->
                 when (row.id) {
@@ -718,7 +718,7 @@ class MainActivity : AppCompatActivity() {
                 listOverlay.updateRows(buildRows(), keepSelection = true)
             }
         )
-        setSoftkeys("Toggle", "Toggle", "Done")
+        setSoftkeys("Toggle", "", "Done")
     }
 
     private fun showPageInfo() {
@@ -734,12 +734,12 @@ class MainActivity : AppCompatActivity() {
             title = "PAGE INFO",
             rows = rows,
             night = prefs.nightMode,
-            leftActionLabel = "",
-            centerActionLabel = "OK",
+            leftActionLabel = "OK",
+            centerActionLabel = "",
             rightActionLabel = "Back",
             onSelect = { _, _ -> listOverlay.hide() }
         )
-        setSoftkeys("", "OK", "Back")
+        setSoftkeys("OK", "", "Back")
     }
 
     private fun toggleNavMode() {
