@@ -1,10 +1,14 @@
 package com.t9mini.browser.input
 
 import android.view.KeyEvent
+import com.t9mini.browser.device.DeviceProfile
+import com.t9mini.browser.device.OemKeyMapper
+import com.t9mini.browser.device.oem.SonimKeyMapExtension
 
 /**
- * Normalizes physical keycodes across Keitai (Kyocera/Sharp/Fujitsu),
- * Sonim XP3/XP3plus, and standard Android D-Pad emulators.
+ * Maps standard Android D-Pad, T9 keypad, and softkey codes into generic browser actions.
+ * Vendor-specific keycodes are NOT hardcoded here — they are delegated to matching
+ * [OemKeyMapper] implementations under `com.t9mini.browser.device.oem`.
  */
 object KeyMapConfig {
 
@@ -29,10 +33,27 @@ object KeyMapConfig {
         DIGIT_8,
         DIGIT_9,
         CLEAR,
+        CONSUME_NOOP,
         OTHER
     }
 
-    fun mapKeyCode(keyCode: Int): LogicalKey = when (keyCode) {
+    private val registeredOemMappers: List<OemKeyMapper> by lazy {
+        listOf(SonimKeyMapExtension())
+    }
+
+    private val activeOemMapper: OemKeyMapper? by lazy {
+        val currentOem = DeviceProfile.detect()
+        registeredOemMappers.firstOrNull { it.oem == currentOem }
+    }
+
+    fun mapKeyCode(keyCode: Int): LogicalKey = mapKeyCode(keyCode, activeOemMapper)
+
+    internal fun mapKeyCode(keyCode: Int, oemMapper: OemKeyMapper?): LogicalKey {
+        oemMapper?.mapKeyCode(keyCode)?.let { return it }
+        return mapStandardKeyCode(keyCode)
+    }
+
+    private fun mapStandardKeyCode(keyCode: Int): LogicalKey = when (keyCode) {
         KeyEvent.KEYCODE_SOFT_LEFT,
         KeyEvent.KEYCODE_MENU,
         KeyEvent.KEYCODE_F1 -> LogicalKey.LEFT_SOFTKEY

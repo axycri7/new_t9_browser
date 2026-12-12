@@ -12,13 +12,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.t9mini.browser.data.BottomBarMode
 import com.t9mini.browser.data.BrowserDatabaseHelper
 import com.t9mini.browser.data.BrowserPrefs
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
+import com.t9mini.browser.device.SoftkeyBarAdapter
+import com.t9mini.browser.device.SoftkeyBarAdapterFactory
 import com.t9mini.browser.input.KeyMapConfig
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 import com.t9mini.browser.input.ShortcutChordController
@@ -29,7 +30,6 @@ import com.t9mini.browser.ui.FindInPageBarView
 import com.t9mini.browser.ui.ListOverlayView
 import com.t9mini.browser.ui.OperaMenuOverlay
 import com.t9mini.browser.ui.SoftkeyBarView
-import com.t9mini.browser.ui.SonimNavBarBridge
 import com.t9mini.browser.ui.SpeedDialView
 import com.t9mini.browser.ui.UrlInputOverlay
 import com.t9mini.browser.util.UrlNormalizer
@@ -48,7 +48,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabManager: TabManager
     private lateinit var chordController: ShortcutChordController
     private lateinit var navController: WebNavigationController
-    private lateinit var sonimNavBridge: SonimNavBarBridge
+    private lateinit var softkeyAdapter: SoftkeyBarAdapter
+    private var activeBottomBarMode: BottomBarMode? = null
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var addressBar: AddressBarView
@@ -71,7 +72,8 @@ class MainActivity : AppCompatActivity() {
         prefs = BrowserPrefs(this)
         db = BrowserDatabaseHelper(this)
         chordController = ShortcutChordController()
-        sonimNavBridge = SonimNavBarBridge(this)
+        softkeyAdapter = SoftkeyBarAdapterFactory.create(this, prefs.bottomBarMode)
+        activeBottomBarMode = prefs.bottomBarMode
 
         buildViewHierarchy()
         setupSystemBarAdaptation()
@@ -94,24 +96,24 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::prefs.isInitialized) {
+        if (::softkeyAdapter.isInitialized) {
             applySystemBarMode()
-            scheduleSonimNavSync()
+            softkeyAdapter.onResume(rootLayout)
         }
     }
 
     override fun onPause() {
-        if (::prefs.isInitialized && prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
-            sonimNavBridge.clear()
+        if (::softkeyAdapter.isInitialized) {
+            softkeyAdapter.onPause()
         }
         super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && ::prefs.isInitialized) {
+        if (hasFocus && ::softkeyAdapter.isInitialized) {
             applySystemBarMode()
-            scheduleSonimNavSync()
+            softkeyAdapter.onWindowFocusGained(rootLayout)
         }
     }
 
@@ -186,11 +188,7 @@ class MainActivity : AppCompatActivity() {
             val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
 
-            val bottomInset = if (prefs.bottomBarMode == BottomBarMode.COMPACT_IMMERSIVE) {
-                ime.bottom
-            } else {
-                maxOf(navBars.bottom, ime.bottom)
-            }
+            val bottomInset = softkeyAdapter.computeBottomInset(navBars.bottom, ime.bottom)
             view.setPadding(
                 maxOf(statusBars.left, navBars.left),
                 statusBars.top,
@@ -203,53 +201,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySystemBarMode() {
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        when (prefs.bottomBarMode) {
-            BottomBarMode.SONIM_NATIVE -> {
-                softkeyBar.visibility = View.GONE
-                controller.show(WindowInsetsCompat.Type.navigationBars())
-                controller.show(WindowInsetsCompat.Type.statusBars())
-                sonimNavBridge.reapply()
-            }
-            BottomBarMode.COMPACT_IMMERSIVE -> {
-                softkeyBar.visibility = View.VISIBLE
-                controller.hide(WindowInsetsCompat.Type.navigationBars())
-                controller.show(WindowInsetsCompat.Type.statusBars())
-            }
-            BottomBarMode.STANDARD -> {
-                softkeyBar.visibility = View.VISIBLE
-                controller.show(WindowInsetsCompat.Type.navigationBars())
-                controller.show(WindowInsetsCompat.Type.statusBars())
-                sonimNavBridge.clear()
-            }
+        val desired = prefs.bottomBarMode
+        if (activeBottomBarMode != desired) {
+            softkeyAdapter.onDetach()
+            softkeyAdapter = SoftkeyBarAdapterFactory.create(this, desired)
+            activeBottomBarMode = desired
         }
-        ViewCompat.requestApplyInsets(rootLayout)
-    }
-
-    private fun scheduleSonimNavSync() {
-        if (prefs.bottomBarMode != BottomBarMode.SONIM_NATIVE) return
-        sonimNavBridge.reapply()
-        rootLayout.postDelayed({
-            if (!isFinishing && prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
-                sonimNavBridge.reapply()
-            }
-        }, 120L)
+        softkeyAdapter.applyWindowMode(window, rootLayout, softkeyBar)
     }
 
     private fun setSoftkeys(left: String, center: String, right: String) {
-        softkeyBar.setLabels(left, center, right)
-        if (prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
-            sonimNavBridge.updateLabels(left, center, right)
-        }
+        softkeyAdapter.setLabels(softkeyBar, left, center, right)
     }
 
     private fun setCenterSoftkey(center: String) {
-        softkeyBar.setCenterLabel(center)
-        if (prefs.bottomBarMode == BottomBarMode.SONIM_NATIVE) {
-            sonimNavBridge.updateCenter(center)
-        }
+        softkeyAdapter.setCenterLabel(softkeyBar, center)
     }
 
     private fun initControllers() {
@@ -362,6 +328,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val logical = KeyMapConfig.mapKeyCode(event.keyCode)
+        if (logical == LogicalKey.CONSUME_NOOP) return true
         if (logical != LogicalKey.OTHER) {
             if (dispatchLogicalKey(logical, event.action)) {
                 return true
@@ -679,7 +646,7 @@ class MainActivity : AppCompatActivity() {
             ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
             ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
             ListOverlayView.RowItem("scroll28", "2/8 Page Scroll", "Fast page up/down keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
-            ListOverlayView.RowItem("sysnav", "Bottom Bar", "Sonim native / compact / std", prefs.bottomBarMode.label)
+            ListOverlayView.RowItem("sysnav", "Bottom Bar", "Softkey & nav bar mode", prefs.bottomBarMode.label)
         )
 
         listOverlay.show(
@@ -708,10 +675,11 @@ class MainActivity : AppCompatActivity() {
                     "img" -> prefs.blockImages = !prefs.blockImages
                     "scroll28" -> prefs.pageScrollKeys = !prefs.pageScrollKeys
                     "sysnav" -> {
-                        val modes = BottomBarMode.entries
+                        val modes = SoftkeyBarAdapterFactory.availableModes()
                         val nextIdx = (modes.indexOf(prefs.bottomBarMode) + 1) % modes.size
                         prefs.bottomBarMode = modes[nextIdx]
                         applySystemBarMode()
+                        setSoftkeys("Toggle", "", "Done")
                     }
                 }
                 applyGlobalThemeAndSettings()

@@ -1,7 +1,7 @@
 package com.t9mini.browser.data
 
 import android.content.Context
-import com.t9mini.browser.util.DeviceProfile
+import com.t9mini.browser.device.SoftkeyBarAdapterFactory
 
 class BrowserPrefs(context: Context) {
 
@@ -33,11 +33,7 @@ class BrowserPrefs(context: Context) {
 
     var bottomBarMode: BottomBarMode
         get() {
-            val defaultMode = if (DeviceProfile.isSonimDevice()) {
-                BottomBarMode.SONIM_NATIVE
-            } else {
-                BottomBarMode.STANDARD
-            }
+            val defaultMode = SoftkeyBarAdapterFactory.defaultMode()
             return BottomBarMode.fromCode(prefs.getString(KEY_BOTTOM_BAR_MODE, null), defaultMode)
         }
         set(value) = prefs.edit().putString(KEY_BOTTOM_BAR_MODE, value.code).apply()
