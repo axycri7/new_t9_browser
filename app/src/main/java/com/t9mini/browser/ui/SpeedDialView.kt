@@ -99,6 +99,8 @@ class SpeedDialView @JvmOverloads constructor(
             onEditSlot?.invoke(slot, itemsBySlot[slot])
             true
         }
+        box.isFocusable = false
+        box.isFocusableInTouchMode = false
 
         val badge = TextView(context)
         badge.text = slot.toString()

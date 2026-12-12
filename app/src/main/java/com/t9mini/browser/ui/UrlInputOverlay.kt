@@ -3,6 +3,7 @@ package com.t9mini.browser.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -19,8 +20,9 @@ import com.t9mini.browser.R
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
 /**
- * Compact URL/Search input overlay triggered by '#1' or clicking the top bar.
- * Shows live suggestions from Bookmarks + History selectable via D-pad down/up.
+ * Compact URL/Search input overlay triggered by '#1' or menu 'Enter Address'.
+ * Traps D-pad focus strictly inside [editText] so background views (WebView / SpeedDial)
+ * can never steal focus away from the input field or dismiss the T9 IME.
  */
 class UrlInputOverlay @JvmOverloads constructor(
     context: Context,
@@ -34,6 +36,7 @@ class UrlInputOverlay @JvmOverloads constructor(
     private var suggestions: List<Pair<String, String>> = emptyList()
     private var selectedSuggestion: Int = -1
     private var nightMode: Boolean = false
+    private var openedAtUptimeMs: Long = 0L
 
     var onQuerySuggestions: ((String) -> List<Pair<String, String>>)? = null
     var onSubmitUrl: ((String) -> Unit)? = null
@@ -42,6 +45,8 @@ class UrlInputOverlay @JvmOverloads constructor(
     init {
         orientation = VERTICAL
         visibility = View.GONE
+        isClickable = true
+        isFocusable = false
         setPadding(dp(4), dp(4), dp(4), dp(4))
 
         header.text = "GO TO ADDRESS / SEARCH"
@@ -50,6 +55,13 @@ class UrlInputOverlay @JvmOverloads constructor(
         header.setPadding(dp(2), 0, dp(2), dp(3))
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
+        editText.id = View.generateViewId()
+        editText.nextFocusUpId = editText.id
+        editText.nextFocusDownId = editText.id
+        editText.nextFocusLeftId = editText.id
+        editText.nextFocusRightId = editText.id
+        editText.isFocusable = true
+        editText.isFocusableInTouchMode = true
         editText.hint = context.getString(R.string.url_hint)
         editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         editText.isSingleLine = true
@@ -79,6 +91,7 @@ class UrlInputOverlay @JvmOverloads constructor(
         nightMode = night
         header.text = customHeader
         selectedSuggestion = -1
+        openedAtUptimeMs = SystemClock.uptimeMillis()
 
         val bg = ContextCompat.getColor(context, if (night) R.color.content_bg_night else R.color.content_bg_light)
         val fg = ContextCompat.getColor(context, if (night) R.color.tile_text_night else R.color.tile_text_light)
@@ -96,9 +109,17 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.setSelection(clean.length)
 
         visibility = View.VISIBLE
-        editText.requestFocus()
+        bringToFront()
         refreshSuggestions(clean)
+        focusAndShowIme()
+        // Re-assert focus & IME after layout pass so GONE->VISIBLE transition never drops focus
+        editText.post {
+            if (isShowing()) focusAndShowIme()
+        }
+    }
 
+    fun focusAndShowIme() {
+        editText.requestFocus()
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
     }
@@ -115,6 +136,9 @@ class UrlInputOverlay @JvmOverloads constructor(
 
     fun isShowing(): Boolean = visibility == View.VISIBLE
 
+    fun isWithinOpenGracePeriod(): Boolean =
+        (SystemClock.uptimeMillis() - openedAtUptimeMs) < 180L
+
     fun submitCurrent() {
         val target = if (selectedSuggestion in suggestions.indices) {
             suggestions[selectedSuggestion].second
@@ -127,20 +151,35 @@ class UrlInputOverlay @JvmOverloads constructor(
 
     fun handleKeyDown(key: LogicalKey): Boolean {
         if (!isShowing()) return false
+        if (!editText.hasFocus()) {
+            focusAndShowIme()
+        }
         return when (key) {
             LogicalKey.DOWN -> {
                 if (suggestions.isNotEmpty()) {
                     selectedSuggestion = (selectedSuggestion + 1).coerceAtMost(suggestions.lastIndex)
                     renderSuggestions()
-                    true
-                } else false
+                }
+                true // Always consume to prevent FocusFinder escaping overlay
             }
             LogicalKey.UP -> {
                 if (selectedSuggestion >= 0) {
                     selectedSuggestion--
                     renderSuggestions()
-                    true
-                } else false
+                }
+                true // Always consume to prevent FocusFinder escaping overlay
+            }
+            LogicalKey.LEFT -> {
+                val len = editText.text?.length ?: 0
+                val sel = editText.selectionStart
+                // Consume at start boundary so FocusFinder cannot leave EditText
+                len == 0 || sel <= 0
+            }
+            LogicalKey.RIGHT -> {
+                val len = editText.text?.length ?: 0
+                val sel = editText.selectionEnd
+                // Consume at end boundary so FocusFinder cannot leave EditText
+                len == 0 || sel >= len
             }
             LogicalKey.CENTER, LogicalKey.LEFT_SOFTKEY -> {
                 submitCurrent()
@@ -150,7 +189,7 @@ class UrlInputOverlay @JvmOverloads constructor(
                 hide()
                 true
             }
-            else -> false // Let T9 keys / letters flow directly into EditText
+            else -> false // Let T9 keys / letters / Backspace flow into EditText & IME
         }
     }
 
@@ -176,6 +215,8 @@ class UrlInputOverlay @JvmOverloads constructor(
                 hide()
                 onSubmitUrl?.invoke(url)
             }
+            row.isFocusable = false
+            row.isFocusableInTouchMode = false
 
             val t = TextView(context)
             t.text = title

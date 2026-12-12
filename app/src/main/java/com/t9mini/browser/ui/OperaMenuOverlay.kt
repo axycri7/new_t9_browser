@@ -44,6 +44,8 @@ class OperaMenuOverlay @JvmOverloads constructor(
         visibility = View.GONE
         setBackgroundColor(Color.parseColor("#66000000"))
         setOnClickListener { hide() }
+        isFocusable = false
+        isFocusableInTouchMode = false
 
         panel.orientation = LinearLayout.VERTICAL
         panel.setPadding(dp(2), dp(2), dp(2), dp(2))
@@ -131,6 +133,8 @@ class OperaMenuOverlay @JvmOverloads constructor(
                 hide()
                 onSelect?.invoke(item)
             }
+            row.isFocusable = false
+            row.isFocusableInTouchMode = false
 
             val num = TextView(context)
             num.text = if (idx < 9) "${idx + 1}." else "•"

@@ -60,6 +60,8 @@ class AddressBarView @JvmOverloads constructor(
         titleView.ellipsize = TextUtils.TruncateAt.END
         titleView.setPadding(dp(4), dp(1), dp(4), dp(1))
         titleView.setOnClickListener { onAddressClick?.invoke() }
+        titleView.isFocusable = false
+        titleView.isFocusableInTouchMode = false
 
         modeBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
         modeBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
@@ -71,6 +73,8 @@ class AddressBarView @JvmOverloads constructor(
         tabBadge.setPadding(dp(3), dp(1), dp(3), dp(1))
         tabBadge.text = "[1]"
         tabBadge.setOnClickListener { onTabsClick?.invoke() }
+        tabBadge.isFocusable = false
+        tabBadge.isFocusableInTouchMode = false
 
         row.addView(statusIcon, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,

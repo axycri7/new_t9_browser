@@ -50,6 +50,9 @@ class SoftkeyBarView @JvmOverloads constructor(
         leftText.setOnClickListener { onLeftClick?.invoke() }
         centerText.setOnClickListener { onCenterClick?.invoke() }
         rightText.setOnClickListener { onRightClick?.invoke() }
+        leftText.isFocusable = false
+        centerText.isFocusable = false
+        rightText.isFocusable = false
 
         slotsRow.addView(leftText, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         slotsRow.addView(centerText, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))

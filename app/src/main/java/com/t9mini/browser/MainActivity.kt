@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -261,6 +262,7 @@ class MainActivity : AppCompatActivity() {
         }
         urlInputOverlay.onDismiss = {
             editingSpeedDialSlot = -1
+            setBackgroundFocusBlocked(false)
             updateSoftkeyLabels()
         }
 
@@ -272,6 +274,7 @@ class MainActivity : AppCompatActivity() {
         }
         findBar.onClose = {
             activeTab()?.webView?.clearMatches()
+            setBackgroundFocusBlocked(false)
             updateSoftkeyLabels()
         }
     }
@@ -338,12 +341,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchLogicalKey(key: LogicalKey, action: Int): Boolean {
-        // 1. URL input overlay active: let typing flow to EditText, handle nav/submit/cancel
+        // 1. URL input overlay active: trap focus inside EditText, let T9 typing flow to IME
         if (urlInputOverlay.isShowing()) {
             if (action == KeyEvent.ACTION_DOWN) {
                 return urlInputOverlay.handleKeyDown(key)
             }
-            return key == LogicalKey.RIGHT_SOFTKEY || key == LogicalKey.LEFT_SOFTKEY
+            if (urlInputOverlay.isWithinOpenGracePeriod()) {
+                return true
+            }
+            return key == LogicalKey.RIGHT_SOFTKEY ||
+                key == LogicalKey.LEFT_SOFTKEY ||
+                key == LogicalKey.CENTER ||
+                key == LogicalKey.UP ||
+                key == LogicalKey.DOWN
         }
 
         // 2. Find-in-page bar active
@@ -513,12 +523,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun openUrlInput() {
         editingSpeedDialSlot = -1
+        setBackgroundFocusBlocked(true)
         urlInputOverlay.show(activeTab()?.url.orEmpty(), prefs.nightMode)
         setSoftkeys("Go", "", "Cancel")
     }
 
     private fun openSpeedDialEditor(slot: Int, existing: SpeedDialItem?) {
         editingSpeedDialSlot = slot
+        setBackgroundFocusBlocked(true)
         urlInputOverlay.show(
             existing?.url.orEmpty(),
             prefs.nightMode,
@@ -532,8 +544,19 @@ class MainActivity : AppCompatActivity() {
             toast("Open a webpage first")
             return
         }
+        setBackgroundFocusBlocked(true)
         findBar.open()
         setSoftkeys("Next", "", "Close")
+    }
+
+    private fun setBackgroundFocusBlocked(blocked: Boolean) {
+        val mode = if (blocked) {
+            ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        } else {
+            ViewGroup.FOCUS_AFTER_DESCENDANTS
+        }
+        webContainer.descendantFocusability = mode
+        speedDialView.descendantFocusability = mode
     }
 
     private fun openBookmarks() {

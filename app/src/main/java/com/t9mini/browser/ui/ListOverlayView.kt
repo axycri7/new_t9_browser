@@ -190,6 +190,8 @@ class ListOverlayView @JvmOverloads constructor(
                 updateSelectionVisuals()
                 onSelectCallback?.invoke(item, idx)
             }
+            row.isFocusable = false
+            row.isFocusableInTouchMode = false
 
             val topLine = LinearLayout(context)
             topLine.orientation = HORIZONTAL
