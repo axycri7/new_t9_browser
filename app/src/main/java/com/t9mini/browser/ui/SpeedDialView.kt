@@ -10,10 +10,12 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
+import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
@@ -32,6 +34,7 @@ class SpeedDialView @JvmOverloads constructor(
     private var selectedSlot: Int = 1
     private var nightMode: Boolean = false
 
+    var faviconManager: FaviconManager? = null
     var onOpenUrl: ((String) -> Unit)? = null
     var onEditSlot: ((Int, SpeedDialItem?) -> Unit)? = null
 
@@ -40,6 +43,7 @@ class SpeedDialView @JvmOverloads constructor(
         val container: FrameLayout,
         val accentStrip: View,
         val badge: TextView,
+        val icon: ImageView,
         val label: TextView,
         val sub: TextView
     )
@@ -111,23 +115,30 @@ class SpeedDialView @JvmOverloads constructor(
         val centerStack = LinearLayout(context)
         centerStack.orientation = VERTICAL
         centerStack.gravity = Gravity.CENTER
-        centerStack.setPadding(dp(1), dp(10), dp(1), dp(1))
+        centerStack.setPadding(dp(1), dp(8), dp(1), dp(1))
+
+        val icon = ImageView(context)
+        icon.scaleType = ImageView.ScaleType.FIT_CENTER
+        val iconLp = LayoutParams(dp(16), dp(16)).apply {
+            bottomMargin = dp(2)
+        }
 
         val label = TextView(context)
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         label.includeFontPadding = false
         label.gravity = Gravity.CENTER
         label.maxLines = 2
         label.ellipsize = TextUtils.TruncateAt.END
 
         val sub = TextView(context)
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
         sub.includeFontPadding = false
         sub.gravity = Gravity.CENTER
         sub.isSingleLine = true
         sub.ellipsize = TextUtils.TruncateAt.END
-        sub.setPadding(0, dp(2), 0, 0)
+        sub.setPadding(0, dp(1), 0, 0)
 
+        centerStack.addView(icon, iconLp)
         centerStack.addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         centerStack.addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -136,11 +147,16 @@ class SpeedDialView @JvmOverloads constructor(
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        return TileHolder(slot, box, accentStrip, badge, label, sub)
+        return TileHolder(slot, box, accentStrip, badge, icon, label, sub)
     }
 
     fun setItems(items: List<SpeedDialItem>) {
         itemsBySlot = items.associateBy { it.slot }
+        renderTiles()
+    }
+
+    /** Re-binds tile icons (e.g. after returning from browsing a site whose icon was passively cached). */
+    fun refreshFavicons() {
         renderTiles()
     }
 
@@ -225,6 +241,14 @@ class SpeedDialView @JvmOverloads constructor(
             if (item != null && item.url.isNotBlank()) {
                 holder.accentStrip.visibility = View.VISIBLE
                 holder.accentStrip.setBackgroundColor(accentForHost(item.url))
+                holder.icon.visibility = View.VISIBLE
+                val fallbackTint = if (isSelected) Color.WHITE else accentForHost(item.url)
+                val fm = faviconManager
+                if (fm != null) {
+                    fm.bind(holder.icon, item.url, R.drawable.ic_globe, fallbackTint)
+                } else {
+                    holder.icon.setImageResource(R.drawable.ic_globe)
+                }
                 holder.label.text = item.title
                 UiTypography.applyCompactHeadingWeight(holder.label, item.title)
                 holder.sub.text = com.t9mini.browser.util.UrlNormalizer.displayHost(item.url)
@@ -232,6 +256,7 @@ class SpeedDialView @JvmOverloads constructor(
                 holder.sub.setTextColor(if (isSelected) Color.parseColor("#D8E6FA") else subColor)
             } else {
                 holder.accentStrip.visibility = View.INVISIBLE
+                holder.icon.visibility = View.GONE
                 holder.label.text = "+"
                 holder.sub.text = "Empty"
                 holder.label.setTextColor(if (isSelected) Color.WHITE else subColor)

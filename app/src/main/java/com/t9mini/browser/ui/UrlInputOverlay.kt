@@ -9,14 +9,17 @@ import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
+import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
 /**
@@ -38,6 +41,7 @@ class UrlInputOverlay @JvmOverloads constructor(
     private var nightMode: Boolean = false
     private var openedAtUptimeMs: Long = 0L
 
+    var faviconManager: FaviconManager? = null
     var onQuerySuggestions: ((String) -> List<Pair<String, String>>)? = null
     var onSubmitUrl: ((String) -> Unit)? = null
     var onDismiss: (() -> Unit)? = null
@@ -236,6 +240,22 @@ class UrlInputOverlay @JvmOverloads constructor(
             row.isFocusable = false
             row.isFocusableInTouchMode = false
 
+            val topLine = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val icon = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                faviconManager?.bind(
+                    imageView = this,
+                    url = url,
+                    fallbackRes = R.drawable.ic_globe,
+                    fallbackTint = if (selected) Color.WHITE else subFg,
+                    cacheOnly = true
+                )
+            }
+            topLine.addView(icon, LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(4) })
+
             val t = TextView(context)
             t.text = title
             UiTypography.applyCompactHeadingWeight(t, title)
@@ -244,6 +264,7 @@ class UrlInputOverlay @JvmOverloads constructor(
             t.setTextColor(if (selected) Color.WHITE else fg)
             t.isSingleLine = true
             t.ellipsize = TextUtils.TruncateAt.END
+            topLine.addView(t, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
             val u = TextView(context)
             u.text = url
@@ -252,8 +273,9 @@ class UrlInputOverlay @JvmOverloads constructor(
             u.setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
             u.isSingleLine = true
             u.ellipsize = TextUtils.TruncateAt.END
+            u.setPadding(dp(17), dp(1), 0, 0)
 
-            row.addView(t)
+            row.addView(topLine)
             row.addView(u)
             val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             lp.bottomMargin = dp(2)

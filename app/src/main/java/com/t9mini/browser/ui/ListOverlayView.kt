@@ -2,17 +2,21 @@ package com.t9mini.browser.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
+import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.input.KeyMapConfig
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
@@ -30,7 +34,9 @@ class ListOverlayView @JvmOverloads constructor(
         val id: String,
         val title: String,
         val subtitle: String = "",
-        val valueRight: String = ""
+        val valueRight: String = "",
+        val faviconUrl: String = "",
+        @DrawableRes val fallbackIconRes: Int = 0
     )
 
     private val headerText = TextView(context)
@@ -38,11 +44,22 @@ class ListOverlayView @JvmOverloads constructor(
     private val listContainer = LinearLayout(context)
     private val emptyView = TextView(context)
 
-    private val rowViews = ArrayList<LinearLayout>()
+    private data class RowBinding(
+        val root: LinearLayout,
+        val num: TextView,
+        val icon: ImageView?,
+        val title: TextView,
+        val valueRight: TextView?,
+        val subtitle: TextView?,
+        val item: RowItem
+    )
+
+    private val rowBindings = ArrayList<RowBinding>()
     private var items: List<RowItem> = emptyList()
     private var selectedIndex: Int = 0
     private var nightMode: Boolean = false
 
+    var faviconManager: FaviconManager? = null
     private var onSelectCallback: ((RowItem, Int) -> Unit)? = null
     private var onSecondaryCallback: ((RowItem?, Int) -> Unit)? = null
     var onSelectionChanged: (() -> Unit)? = null
@@ -161,7 +178,7 @@ class ListOverlayView @JvmOverloads constructor(
         headerText.setTextColor(headerFg)
 
         listContainer.removeAllViews()
-        rowViews.clear()
+        rowBindings.clear()
 
         if (items.isEmpty()) {
             scrollView.visibility = View.GONE
@@ -172,6 +189,9 @@ class ListOverlayView @JvmOverloads constructor(
 
         scrollView.visibility = View.VISIBLE
         emptyView.visibility = View.GONE
+
+        val subFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
+        val iconSize = dp(14)
 
         items.forEachIndexed { idx, item ->
             val row = LinearLayout(context)
@@ -197,6 +217,26 @@ class ListOverlayView @JvmOverloads constructor(
             num.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             num.includeFontPadding = false
             num.setPadding(0, 0, dp(3), 0)
+            topLine.addView(num, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+
+            val hasIconSlot = item.faviconUrl.isNotEmpty() || item.fallbackIconRes != 0
+            val iconView: ImageView? = if (hasIconSlot) {
+                ImageView(context).apply {
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    val fallback = if (item.fallbackIconRes != 0) item.fallbackIconRes else R.drawable.ic_globe
+                    if (item.faviconUrl.isNotEmpty() && faviconManager != null) {
+                        faviconManager?.bind(this, item.faviconUrl, fallback, subFg)
+                    } else {
+                        setImageResource(fallback)
+                        setColorFilter(subFg, PorterDuff.Mode.SRC_IN)
+                    }
+                    topLine.addView(this, LayoutParams(iconSize, iconSize).apply {
+                        rightMargin = dp(4)
+                    })
+                }
+            } else {
+                null
+            }
 
             val title = TextView(context)
             title.text = item.title
@@ -205,34 +245,39 @@ class ListOverlayView @JvmOverloads constructor(
             title.includeFontPadding = false
             title.isSingleLine = true
             title.ellipsize = TextUtils.TruncateAt.END
-
-            val valueRight = TextView(context)
-            valueRight.text = item.valueRight
-            valueRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            valueRight.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            valueRight.includeFontPadding = false
-            valueRight.setPadding(dp(4), 0, 0, 0)
-
-            topLine.addView(num, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
             topLine.addView(title, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            if (item.valueRight.isNotEmpty()) {
-                topLine.addView(valueRight, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+
+            val valueRight: TextView? = if (item.valueRight.isNotEmpty()) {
+                TextView(context).apply {
+                    text = item.valueRight
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+                    includeFontPadding = false
+                    setPadding(dp(4), 0, 0, 0)
+                    topLine.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+                }
+            } else {
+                null
             }
+
             row.addView(topLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-            if (item.subtitle.isNotEmpty()) {
-                val sub = TextView(context)
-                sub.text = item.subtitle
-                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                sub.includeFontPadding = false
-                sub.isSingleLine = true
-                sub.ellipsize = TextUtils.TruncateAt.END
-                sub.setPadding(dp(14), dp(1), 0, 0)
-                row.addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            val sub: TextView? = if (item.subtitle.isNotEmpty()) {
+                TextView(context).apply {
+                    text = item.subtitle
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                    includeFontPadding = false
+                    isSingleLine = true
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(if (hasIconSlot) dp(30) else dp(14), dp(1), 0, 0)
+                    row.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                }
+            } else {
+                null
             }
 
             listContainer.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-            rowViews.add(row)
+            rowBindings.add(RowBinding(row, num, iconView, title, valueRight, sub, item))
         }
 
         updateSelectionVisuals()
@@ -246,21 +291,20 @@ class ListOverlayView @JvmOverloads constructor(
         val subFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
         val accent = ContextCompat.getColor(context, R.color.focus_highlight)
 
-        rowViews.forEachIndexed { idx, row ->
+        rowBindings.forEachIndexed { idx, b ->
             val selected = idx == selectedIndex
-            row.setBackgroundColor(if (selected) selBg else if (idx % 2 == 0) tileBg else altBg)
-            val topLine = row.getChildAt(0) as LinearLayout
-            (topLine.getChildAt(0) as TextView).setTextColor(if (selected) accent else subFg)
-            (topLine.getChildAt(1) as TextView).setTextColor(if (selected) Color.WHITE else fg)
-            if (topLine.childCount > 2) {
-                (topLine.getChildAt(2) as TextView).setTextColor(if (selected) Color.parseColor("#FFE0A3") else accent)
-            }
-            if (row.childCount > 1) {
-                (row.getChildAt(1) as TextView).setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
+            b.root.setBackgroundColor(if (selected) selBg else if (idx % 2 == 0) tileBg else altBg)
+            b.num.setTextColor(if (selected) accent else subFg)
+            b.title.setTextColor(if (selected) Color.WHITE else fg)
+            b.valueRight?.setTextColor(if (selected) Color.parseColor("#FFE0A3") else accent)
+            b.subtitle?.setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
+            // Only tint static vector fallback icons (never tint real decoded favicon bitmaps)
+            if (b.icon != null && b.item.faviconUrl.isEmpty()) {
+                b.icon.setColorFilter(if (selected) Color.WHITE else subFg, PorterDuff.Mode.SRC_IN)
             }
         }
 
-        rowViews.getOrNull(selectedIndex)?.let { target ->
+        rowBindings.getOrNull(selectedIndex)?.root?.let { target ->
             scrollView.post {
                 val top = target.top
                 val bottom = target.bottom

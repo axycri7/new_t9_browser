@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
@@ -23,6 +24,7 @@ import com.t9mini.browser.data.BottomBarMode
 import com.t9mini.browser.data.BrowserDatabaseHelper
 import com.t9mini.browser.data.BrowserPrefs
 import com.t9mini.browser.data.DownloadHelper
+import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
@@ -57,6 +59,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prefs: BrowserPrefs
     private lateinit var db: BrowserDatabaseHelper
     private lateinit var downloadHelper: DownloadHelper
+    private lateinit var faviconManager: FaviconManager
     private lateinit var tabManager: TabManager
     private lateinit var chordController: ShortcutChordController
     private lateinit var navController: WebNavigationController
@@ -124,6 +127,7 @@ class MainActivity : AppCompatActivity() {
         prefs = BrowserPrefs(this)
         db = BrowserDatabaseHelper(this)
         downloadHelper = DownloadHelper(this, db)
+        faviconManager = FaviconManager(this)
         chordController = ShortcutChordController()
         softkeyAdapter = SoftkeyBarAdapterFactory.create(this, prefs.bottomBarMode)
         activeBottomBarMode = prefs.bottomBarMode
@@ -173,6 +177,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
         tabManager.destroyAll()
+        faviconManager.shutdown()
         db.close()
         super.onDestroy()
     }
@@ -323,9 +328,13 @@ class MainActivity : AppCompatActivity() {
         navController.setMode(prefs.navMode)
         navController.pageScrollKeysEnabled = prefs.pageScrollKeys
 
+        speedDialView.faviconManager = faviconManager
         speedDialView.setItems(db.getSpeedDialItems())
         speedDialView.onOpenUrl = { url -> loadUrlInActiveTab(url) }
         speedDialView.onEditSlot = { slot, existing -> openSpeedDialEditor(slot, existing) }
+
+        listOverlay.faviconManager = faviconManager
+        urlInputOverlay.faviconManager = faviconManager
 
         menuOverlay.onSelect = { item -> handleMenuSelection(item.id) }
         menuOverlay.onDismiss = { updateSoftkeyLabels() }
@@ -407,6 +416,13 @@ class MainActivity : AppCompatActivity() {
                 val tab = tabForWebView(wv) ?: return
                 if (title.isNotBlank()) tab.title = title
                 if (tab == activeTab()) syncAddressBar(tab)
+            }
+
+            override fun onFaviconReceived(url: String, icon: Bitmap) {
+                faviconManager.cacheFromWebView(url, icon)
+                if (speedDialView.visibility == View.VISIBLE) {
+                    speedDialView.refreshFavicons()
+                }
             }
 
             override fun onEditingStateChanged(editing: Boolean) {
@@ -922,7 +938,13 @@ class MainActivity : AppCompatActivity() {
     private fun openBookmarks() {
         fun buildRows(): List<ListOverlayView.RowItem> =
             db.getBookmarks().map {
-                ListOverlayView.RowItem(it.id.toString(), it.title, UrlNormalizer.displayHost(it.url))
+                ListOverlayView.RowItem(
+                    id = it.id.toString(),
+                    title = it.title,
+                    subtitle = UrlNormalizer.displayHost(it.url),
+                    faviconUrl = it.url,
+                    fallbackIconRes = R.drawable.ic_star
+                )
             }
 
         currentListLeftLabel = "Del"
@@ -953,7 +975,13 @@ class MainActivity : AppCompatActivity() {
     private fun openHistory() {
         fun buildRows(): List<ListOverlayView.RowItem> =
             db.getHistory().map {
-                ListOverlayView.RowItem(it.id.toString(), it.title, UrlNormalizer.displayHost(it.url))
+                ListOverlayView.RowItem(
+                    id = it.id.toString(),
+                    title = it.title,
+                    subtitle = UrlNormalizer.displayHost(it.url),
+                    faviconUrl = it.url,
+                    fallbackIconRes = R.drawable.ic_globe
+                )
             }
 
         currentListLeftLabel = "Clear"
@@ -989,7 +1017,9 @@ class MainActivity : AppCompatActivity() {
                     id = item.id.toString(),
                     title = item.fileName,
                     subtitle = UrlNormalizer.displayHost(item.url),
-                    valueRight = downloadHelper.queryStatusLabel(item.systemDownloadId)
+                    valueRight = downloadHelper.queryStatusLabel(item.systemDownloadId),
+                    faviconUrl = item.url,
+                    fallbackIconRes = R.drawable.ic_download
                 )
             }
 
@@ -1022,14 +1052,16 @@ class MainActivity : AppCompatActivity() {
     private fun openTabSwitcher() {
         fun buildRows(): List<ListOverlayView.RowItem> {
             val rows = ArrayList<ListOverlayView.RowItem>()
-            rows.add(ListOverlayView.RowItem("NEW", "+ New Tab"))
+            rows.add(ListOverlayView.RowItem("NEW", "New Tab", fallbackIconRes = R.drawable.ic_add))
             tabManager.allTabs().forEachIndexed { idx, t ->
                 val marker = if (idx == tabManager.activeIndex) "▶ " else ""
                 rows.add(
                     ListOverlayView.RowItem(
                         id = "TAB_$idx",
                         title = "$marker${t.title}",
-                        subtitle = UrlNormalizer.displayHost(t.url)
+                        subtitle = UrlNormalizer.displayHost(t.url),
+                        faviconUrl = if (t.isSpeedDial) "" else t.url,
+                        fallbackIconRes = if (t.isSpeedDial) R.drawable.ic_home else R.drawable.ic_globe
                     )
                 )
             }
@@ -1231,6 +1263,7 @@ class MainActivity : AppCompatActivity() {
         webContainer.removeAllViews()
         if (tab.isSpeedDial) {
             speedDialView.visibility = View.VISIBLE
+            speedDialView.refreshFavicons()
             webContainer.visibility = View.GONE
             navController.attachWebView(null, isSpeedDial = true)
         } else {
