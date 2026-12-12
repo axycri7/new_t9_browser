@@ -49,7 +49,7 @@ class SonimKeyMapExtension(
             }
             centerCode -> {
                 lastCenterMs = now
-                LogicalKey.CENTER
+                LogicalKey.CENTER_SOFTKEY
             }
             rightCode -> {
                 lastRightMs = now

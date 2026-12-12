@@ -28,6 +28,7 @@ import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
+import com.t9mini.browser.device.DeviceProfile
 import com.t9mini.browser.device.SoftkeyBarAdapter
 import com.t9mini.browser.device.SoftkeyBarAdapterFactory
 import com.t9mini.browser.input.KeyMapConfig
@@ -80,6 +81,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var softkeyBar: SoftkeyBarView
 
     private var editingSpeedDialSlot: Int = -1
+    private val hasDedicatedCenterSoftkey: Boolean by lazy {
+        DeviceProfile.hasDedicatedCenterSoftkey()
+    }
     private var contextMenuTarget: WebTargetInfo? = null
     private var lastBackPressMs: Long = 0L
     private var isFullscreenLocked: Boolean = false
@@ -235,7 +239,10 @@ class MainActivity : AppCompatActivity() {
 
         softkeyBar = SoftkeyBarView(this).apply {
             onLeftClick = { dispatchLogicalKey(LogicalKey.LEFT_SOFTKEY, KeyEvent.ACTION_DOWN) }
-            onCenterClick = { dispatchLogicalKey(LogicalKey.CENTER, KeyEvent.ACTION_DOWN) }
+            onCenterClick = {
+                val centerKey = if (hasDedicatedCenterSoftkey) LogicalKey.CENTER_SOFTKEY else LogicalKey.CENTER
+                dispatchLogicalKey(centerKey, KeyEvent.ACTION_DOWN)
+            }
             onRightClick = { dispatchLogicalKey(LogicalKey.RIGHT_SOFTKEY, KeyEvent.ACTION_DOWN) }
         }
         rootLayout.addView(softkeyBar)
@@ -305,7 +312,9 @@ class MainActivity : AppCompatActivity() {
         navController = WebNavigationController(
             pointerOverlay = pointerOverlay,
             onCenterLabelUpdate = { centerLabel ->
-                if (!isAnyOverlayShowing() && activeTabIsWeb()) {
+                // On 3-softkey hardware (e.g. Sonim), the center slot belongs to dedicated
+                // CENTER_SOFTKEY (Reload/Stop), not D-pad OK pointer hover hints.
+                if (!hasDedicatedCenterSoftkey && !isAnyOverlayShowing() && activeTabIsWeb()) {
                     setCenterSoftkey(centerLabel)
                 }
             },
@@ -390,7 +399,10 @@ class MainActivity : AppCompatActivity() {
                 tab.isLoading = true
                 tab.url = url
                 tab.progress = 10
-                if (tab == activeTab()) syncAddressBar(tab)
+                if (tab == activeTab()) {
+                    syncAddressBar(tab)
+                    updateSoftkeyLabels()
+                }
             }
 
             override fun onPageFinished(url: String, title: String) {
@@ -403,6 +415,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab == activeTab()) {
                     syncAddressBar(tab)
                     addressBar.setProgress(0)
+                    updateSoftkeyLabels()
                 }
             }
 
@@ -507,6 +520,7 @@ class MainActivity : AppCompatActivity() {
             }
             return key == LogicalKey.RIGHT_SOFTKEY ||
                 key == LogicalKey.LEFT_SOFTKEY ||
+                key == LogicalKey.CENTER_SOFTKEY ||
                 key == LogicalKey.UP ||
                 key == LogicalKey.DOWN
         }
@@ -519,7 +533,7 @@ class MainActivity : AppCompatActivity() {
                         findBar.close()
                         return true
                     }
-                    LogicalKey.UP -> {
+                    LogicalKey.UP, LogicalKey.CENTER_SOFTKEY -> {
                         activeTab()?.webView?.findNext(false)
                         return true
                     }
@@ -530,7 +544,7 @@ class MainActivity : AppCompatActivity() {
                     else -> return false
                 }
             }
-            return false
+            return key == LogicalKey.CENTER_SOFTKEY
         }
 
         // 3. Popup menu active
@@ -543,9 +557,12 @@ class MainActivity : AppCompatActivity() {
             return if (action == KeyEvent.ACTION_DOWN) listOverlay.handleKeyDown(key) else true
         }
 
-        // 5. Text input focused inside WebView: only intercept right softkey (Done/blur)
+        // 5. Text input focused inside WebView: intercept Right Softkey (Done/blur) & absorb Center Softkey
         val isEditingWebInput = activeTabIsWeb() && (activeTab()?.webView?.isEditingText == true)
         if (isEditingWebInput) {
+            if (key == LogicalKey.CENTER_SOFTKEY) {
+                return true
+            }
             if (action == KeyEvent.ACTION_DOWN && key == LogicalKey.RIGHT_SOFTKEY) {
                 activeTab()?.webView?.exitTextInput()
                 return true
@@ -598,6 +615,17 @@ class MainActivity : AppCompatActivity() {
         if (key == LogicalKey.LEFT_SOFTKEY) {
             if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
                 openMainMenu()
+            }
+            return true
+        }
+        if (key == LogicalKey.CENTER_SOFTKEY) {
+            // Optional hardware shortcut key on 3-softkey phones (strictly mirrors Menu / chord actions)
+            if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
+                if (activeTabIsWeb()) {
+                    reloadOrStopActiveTab()
+                } else {
+                    openUrlInput()
+                }
             }
             return true
         }
@@ -748,6 +776,10 @@ class MainActivity : AppCompatActivity() {
         val isSpeedDial = tab?.isSpeedDial != false
         val items = ArrayList<OperaMenuOverlay.MenuItem>()
         items.add(OperaMenuOverlay.MenuItem("url", "Enter Address", "#1", R.drawable.ic_search))
+        if (!isSpeedDial) {
+            val reloadLabel = if (tab?.isLoading == true) "Stop" else "Reload"
+            items.add(OperaMenuOverlay.MenuItem("reload", reloadLabel, "#0", R.drawable.ic_refresh))
+        }
         if (!isSpeedDial && tab?.webView?.canGoForward() == true) {
             items.add(OperaMenuOverlay.MenuItem("forward", "Forward", "→", R.drawable.ic_forward))
         }
@@ -769,8 +801,8 @@ class MainActivity : AppCompatActivity() {
 
         menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.LEFT_SOFTKEY)
         updateTopBarVisibility()
-        // Anti-mispress: Left softkey no longer confirms item #1
-        setSoftkeys("", "Select", "Close")
+        // Anti-mispress: Left softkey no longer confirms item #1; leave center blank on 3-softkey hardware
+        setSoftkeys("", if (hasDedicatedCenterSoftkey) "" else "Select", "Close")
     }
 
     private fun openLinkContextMenu(target: WebTargetInfo?) {
@@ -798,13 +830,14 @@ class MainActivity : AppCompatActivity() {
 
         menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.DIGIT_1)
         updateTopBarVisibility()
-        setSoftkeys("", "Select", "Close")
+        setSoftkeys("", if (hasDedicatedCenterSoftkey) "" else "Select", "Close")
     }
 
     private fun handleMenuSelection(id: String) {
         val target = contextMenuTarget
         when (id) {
             "url" -> openUrlInput()
+            "reload" -> reloadOrStopActiveTab()
             "forward" -> activeTab()?.webView?.let { if (it.canGoForward()) it.goForward() }
             "tabs" -> openTabSwitcher()
             "new_tab" -> {
@@ -921,7 +954,7 @@ class MainActivity : AppCompatActivity() {
         }
         setBackgroundFocusBlocked(true)
         findBar.open()
-        setSoftkeys("Next", "", "Close")
+        setSoftkeys("Next", if (hasDedicatedCenterSoftkey) "Prev" else "", "Close")
     }
 
     private fun focusActiveWebViewIfNeeded() {
@@ -956,7 +989,7 @@ class MainActivity : AppCompatActivity() {
             }
 
         currentListLeftLabel = "Del"
-        currentListCenterLabel = "Open"
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
         currentListRightLabel = "Back"
         destructiveGuard.reset()
 
@@ -977,7 +1010,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
         updateTopBarVisibility()
-        setSoftkeys("Del", "Open", "Back")
+        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
     }
 
     private fun openHistory() {
@@ -993,7 +1026,7 @@ class MainActivity : AppCompatActivity() {
             }
 
         currentListLeftLabel = "Clear"
-        currentListCenterLabel = "Open"
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
         currentListRightLabel = "Back"
         destructiveGuard.reset()
 
@@ -1015,7 +1048,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
         updateTopBarVisibility()
-        setSoftkeys("Clear", "Open", "Back")
+        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
     }
 
     private fun openDownloads() {
@@ -1032,7 +1065,7 @@ class MainActivity : AppCompatActivity() {
             }
 
         currentListLeftLabel = "Del"
-        currentListCenterLabel = "Open"
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
         currentListRightLabel = "Back"
         destructiveGuard.reset()
 
@@ -1054,7 +1087,7 @@ class MainActivity : AppCompatActivity() {
             }
         )
         updateTopBarVisibility()
-        setSoftkeys("Del", "Open", "Back")
+        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
     }
 
     private fun openTabSwitcher() {
@@ -1077,7 +1110,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         currentListLeftLabel = "Close"
-        currentListCenterLabel = "Open"
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "New Tab" else "Open"
         currentListRightLabel = "Back"
         destructiveGuard.reset()
 
@@ -1103,10 +1136,15 @@ class MainActivity : AppCompatActivity() {
                     syncActiveTabUi()
                     listOverlay.updateRows(buildRows())
                 }
+            },
+            onCenterShortcut = {
+                listOverlay.hide()
+                tabManager.createTab(null)
+                syncActiveTabUi()
             }
         )
         updateTopBarVisibility()
-        setSoftkeys("Close", "Open", "Back")
+        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
     }
 
     private fun openSettings() {
@@ -1127,7 +1165,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         currentListLeftLabel = ""
-        currentListCenterLabel = "Toggle"
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Toggle"
         currentListRightLabel = "Done"
         destructiveGuard.reset()
 
@@ -1164,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
                         val nextIdx = (modes.indexOf(prefs.bottomBarMode) + 1) % modes.size
                         prefs.bottomBarMode = modes[nextIdx]
                         applySystemBarMode()
-                        setSoftkeys("", "Toggle", "Done")
+                        setSoftkeys("", currentListCenterLabel, "Done")
                     }
                 }
                 applyGlobalThemeAndSettings()
@@ -1172,8 +1210,8 @@ class MainActivity : AppCompatActivity() {
             }
         )
         updateTopBarVisibility()
-        // Anti-mispress: Left Softkey unbound; Center toggles, Right exits
-        setSoftkeys("", "Toggle", "Done")
+        // Anti-mispress: Left Softkey unbound; D-Pad OK toggles, Right exits
+        setSoftkeys("", currentListCenterLabel, "Done")
     }
 
     private fun showPageInfo() {
@@ -1218,6 +1256,7 @@ class MainActivity : AppCompatActivity() {
             tab.isLoading = false
             syncAddressBar(tab)
             addressBar.setProgress(0)
+            updateSoftkeyLabels()
         } else {
             tab.webView.reload()
         }
@@ -1335,11 +1374,15 @@ class MainActivity : AppCompatActivity() {
         if (isAnyOverlayShowing()) return
         val tab = activeTab()
         if (tab == null || tab.isSpeedDial) {
-            setSoftkeys("Menu", "Open", "Exit")
+            setSoftkeys("Menu", if (hasDedicatedCenterSoftkey) "URL" else "Open", "Exit")
         } else if (tab.webView.isEditingText) {
-            setSoftkeys("Menu", "Type", "Done")
+            setSoftkeys("Menu", if (hasDedicatedCenterSoftkey) "" else "Type", "Done")
         } else {
-            val center = if (prefs.navMode == NavMode.POINTER) "Click" else "Select"
+            val center = if (hasDedicatedCenterSoftkey) {
+                if (tab.isLoading) "Stop" else "Reload"
+            } else {
+                if (prefs.navMode == NavMode.POINTER) "Click" else "Select"
+            }
             setSoftkeys("Menu", center, "Back")
         }
     }

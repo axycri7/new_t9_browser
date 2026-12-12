@@ -14,6 +14,7 @@ object KeyMapConfig {
 
     enum class LogicalKey {
         LEFT_SOFTKEY,
+        CENTER_SOFTKEY,
         RIGHT_SOFTKEY,
         CENTER,
         UP,

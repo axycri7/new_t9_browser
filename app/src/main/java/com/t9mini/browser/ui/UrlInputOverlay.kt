@@ -197,6 +197,7 @@ class UrlInputOverlay @JvmOverloads constructor(
                 submitCurrent()
                 true
             }
+            LogicalKey.CENTER_SOFTKEY -> true
             LogicalKey.CENTER -> {
                 // Only hijack Center when user highlighted a suggestion; otherwise pass through to IME
                 // so T9 keyboards (e.g. Traditional T9) can confirm candidate words cleanly.

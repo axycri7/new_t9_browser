@@ -62,6 +62,7 @@ class ListOverlayView @JvmOverloads constructor(
     var faviconManager: FaviconManager? = null
     private var onSelectCallback: ((RowItem, Int) -> Unit)? = null
     private var onSecondaryCallback: ((RowItem?, Int) -> Unit)? = null
+    private var onCenterShortcutCallback: (() -> Unit)? = null
     var onSelectionChanged: (() -> Unit)? = null
     var onDismiss: (() -> Unit)? = null
 
@@ -94,7 +95,8 @@ class ListOverlayView @JvmOverloads constructor(
         night: Boolean,
         initialSelection: Int = 0,
         onSelect: (RowItem, Int) -> Unit,
-        onSecondary: ((RowItem?, Int) -> Unit)? = null
+        onSecondary: ((RowItem?, Int) -> Unit)? = null,
+        onCenterShortcut: (() -> Unit)? = null
     ) {
         headerText.text = title
         UiTypography.applyCompactHeadingWeight(headerText, title)
@@ -103,6 +105,7 @@ class ListOverlayView @JvmOverloads constructor(
         selectedIndex = if (rows.isEmpty()) 0 else initialSelection.coerceIn(0, rows.lastIndex)
         onSelectCallback = onSelect
         onSecondaryCallback = onSecondary
+        onCenterShortcutCallback = onCenterShortcut
 
         rebuild()
         visibility = View.VISIBLE
@@ -158,6 +161,11 @@ class ListOverlayView @JvmOverloads constructor(
             LogicalKey.LEFT_SOFTKEY -> {
                 // Only invoke secondary action when explicitly bound; prevents accidental confirms
                 onSecondaryCallback?.invoke(items.getOrNull(selectedIndex), selectedIndex)
+                true
+            }
+            LogicalKey.CENTER_SOFTKEY -> {
+                // Optional shortcut key on 3-softkey hardware (never blocks D-pad CENTER selection)
+                onCenterShortcutCallback?.invoke()
                 true
             }
             LogicalKey.RIGHT_SOFTKEY -> {

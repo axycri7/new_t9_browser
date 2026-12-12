@@ -47,7 +47,14 @@ class KeyMapConfigTest {
         clock += 300L
         assertEquals(LogicalKey.LEFT_SOFTKEY, KeyMapConfig.mapKeyCode(KeyEvent.KEYCODE_MENU, sonimExtension))
 
-        assertEquals(LogicalKey.CENTER, KeyMapConfig.mapKeyCode(318, sonimExtension))
+        assertEquals(LogicalKey.CENTER_SOFTKEY, KeyMapConfig.mapKeyCode(318, sonimExtension))
+        // Synthetic DPAD_CENTER injected immediately after MULTIFUNC_CENTER is absorbed
+        clock += 40L
+        assertEquals(LogicalKey.CONSUME_NOOP, KeyMapConfig.mapKeyCode(KeyEvent.KEYCODE_DPAD_CENTER, sonimExtension))
+        // Standalone physical D-pad OK after dedupe window still maps cleanly to LogicalKey.CENTER
+        clock += 300L
+        assertEquals(LogicalKey.CENTER, KeyMapConfig.mapKeyCode(KeyEvent.KEYCODE_DPAD_CENTER, sonimExtension))
+
         assertEquals(LogicalKey.RIGHT_SOFTKEY, KeyMapConfig.mapKeyCode(319, sonimExtension))
         assertEquals(LogicalKey.OTHER, KeyMapConfig.mapKeyCode(KeyEvent.KEYCODE_UNKNOWN, sonimExtension))
 

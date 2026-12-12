@@ -26,4 +26,10 @@ class DeviceProfileTest {
         assertFalse(genericModes.contains(BottomBarMode.SONIM_NATIVE))
         assertEquals(BottomBarMode.STANDARD, SoftkeyBarAdapterFactory.defaultMode(DeviceProfile.OemProfile.GENERIC))
     }
+
+    @Test
+    fun reportsDedicatedCenterSoftkeyCapabilityOnlyForThreeSoftkeyOems() {
+        assertTrue(DeviceProfile.hasDedicatedCenterSoftkey(DeviceProfile.OemProfile.SONIM))
+        assertFalse(DeviceProfile.hasDedicatedCenterSoftkey(DeviceProfile.OemProfile.GENERIC))
+    }
 }
