@@ -86,7 +86,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var findBar: FindInPageBarView
     private lateinit var softkeyBar: SoftkeyBarView
 
+    private enum class LibraryTab(val index: Int, val label: String) {
+        BOOKMARKS(0, "Bookmarks"),
+        HISTORY(1, "History"),
+        DOWNLOADS(2, "Downloads");
+
+        companion object {
+            fun fromIndex(idx: Int): LibraryTab = entries.firstOrNull { it.index == idx } ?: BOOKMARKS
+        }
+    }
+
     private var editingSpeedDialSlot: Int = -1
+    private var lastLibraryTab: LibraryTab = LibraryTab.BOOKMARKS
     private val hasDedicatedCenterSoftkey: Boolean by lazy {
         DeviceProfile.hasDedicatedCenterSoftkey()
     }
@@ -811,18 +822,13 @@ class MainActivity : AppCompatActivity() {
             items.add(OperaMenuOverlay.MenuItem("forward", "Forward", "→", R.drawable.ic_forward))
         }
         items.add(OperaMenuOverlay.MenuItem("tabs", "Tabs", "*#", R.drawable.ic_tabs))
-        items.add(OperaMenuOverlay.MenuItem("bookmarks", "Bookmarks", "#2", R.drawable.ic_star))
+        items.add(OperaMenuOverlay.MenuItem("library", "Library", "#2", R.drawable.ic_library))
         if (isSpeedDial) {
             items.add(OperaMenuOverlay.MenuItem("edit_sd", "Edit Dial #${speedDialView.getSelectedSlot()}", "", R.drawable.ic_edit))
+            items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1", R.drawable.ic_add))
         } else {
             items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", "", R.drawable.ic_add))
-        }
-        items.add(OperaMenuOverlay.MenuItem("history", "History", "#5", R.drawable.ic_history))
-        items.add(OperaMenuOverlay.MenuItem("downloads", "Downloads", "*8", R.drawable.ic_download))
-        if (!isSpeedDial) {
             items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3", R.drawable.ic_search))
-        } else {
-            items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1", R.drawable.ic_add))
         }
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
         items.add(OperaMenuOverlay.MenuItem("exit", "Exit", "", R.drawable.ic_exit))
@@ -872,6 +878,7 @@ class MainActivity : AppCompatActivity() {
                 tabManager.createTab(null)
                 syncActiveTabUi()
             }
+            "library" -> openLibrary(lastLibraryTab)
             "bookmarks" -> openBookmarks()
             "add_bm" -> {
                 val tab = activeTab()
@@ -1003,9 +1010,21 @@ class MainActivity : AppCompatActivity() {
         speedDialView.descendantFocusability = mode
     }
 
-    private fun openBookmarks() {
-        fun buildRows(): List<ListOverlayView.RowItem> =
-            db.getBookmarks().map {
+    private fun openBookmarks() = openLibrary(LibraryTab.BOOKMARKS)
+
+    private fun openHistory() = openLibrary(LibraryTab.HISTORY)
+
+    private fun openDownloads() = openLibrary(LibraryTab.DOWNLOADS)
+
+    /**
+     * Unified 3-tab Library overlay (Bookmarks | History | Downloads) navigated with Left/Right keys.
+     * Existing chord shortcuts (#2, #5, *8) jump straight to their corresponding tab.
+     */
+    private fun openLibrary(initialTab: LibraryTab) {
+        val tabTitles = LibraryTab.entries.map { it.label }
+
+        fun buildRowsFor(tab: LibraryTab): List<ListOverlayView.RowItem> = when (tab) {
+            LibraryTab.BOOKMARKS -> db.getBookmarks().map {
                 ListOverlayView.RowItem(
                     id = it.id.toString(),
                     title = it.title,
@@ -1014,35 +1033,7 @@ class MainActivity : AppCompatActivity() {
                     fallbackIconRes = R.drawable.ic_star
                 )
             }
-
-        currentListLeftLabel = "Del"
-        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
-        currentListRightLabel = "Back"
-        destructiveGuard.reset()
-
-        listOverlay.show(
-            title = "BOOKMARKS",
-            rows = buildRows(),
-            night = prefs.nightMode,
-            onSelect = { row, _ ->
-                val bm = db.getBookmarks().firstOrNull { it.id.toString() == row.id }
-                listOverlay.hide()
-                if (bm != null) loadUrlInActiveTab(bm.url)
-            },
-            onSecondary = { row, _ ->
-                if (row != null && confirmDestructive("bm_${row.id}", "Press Del again to remove")) {
-                    db.deleteBookmark(row.id.toLong())
-                    listOverlay.updateRows(buildRows())
-                }
-            }
-        )
-        updateTopBarVisibility()
-        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
-    }
-
-    private fun openHistory() {
-        fun buildRows(): List<ListOverlayView.RowItem> =
-            db.getHistory().map {
+            LibraryTab.HISTORY -> db.getHistory().map {
                 ListOverlayView.RowItem(
                     id = it.id.toString(),
                     title = it.title,
@@ -1051,36 +1042,7 @@ class MainActivity : AppCompatActivity() {
                     fallbackIconRes = R.drawable.ic_globe
                 )
             }
-
-        currentListLeftLabel = "Clear"
-        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
-        currentListRightLabel = "Back"
-        destructiveGuard.reset()
-
-        listOverlay.show(
-            title = "HISTORY",
-            rows = buildRows(),
-            night = prefs.nightMode,
-            onSelect = { row, _ ->
-                val item = db.getHistory().firstOrNull { it.id.toString() == row.id }
-                listOverlay.hide()
-                if (item != null) loadUrlInActiveTab(item.url)
-            },
-            onSecondary = { _, _ ->
-                if (db.getHistory().isNotEmpty() && confirmDestructive("history_clear", "Press Clear again to wipe all")) {
-                    db.clearHistory()
-                    listOverlay.updateRows(emptyList())
-                    toast("History cleared")
-                }
-            }
-        )
-        updateTopBarVisibility()
-        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
-    }
-
-    private fun openDownloads() {
-        fun buildRows(): List<ListOverlayView.RowItem> =
-            db.getDownloads().map { item ->
+            LibraryTab.DOWNLOADS -> db.getDownloads().map { item ->
                 ListOverlayView.RowItem(
                     id = item.id.toString(),
                     title = item.fileName,
@@ -1090,31 +1052,80 @@ class MainActivity : AppCompatActivity() {
                     fallbackIconRes = R.drawable.ic_download
                 )
             }
+        }
 
-        currentListLeftLabel = "Del"
-        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
-        currentListRightLabel = "Back"
-        destructiveGuard.reset()
-
-        listOverlay.show(
-            title = "DOWNLOADS",
-            rows = buildRows(),
-            night = prefs.nightMode,
-            onSelect = { row, _ ->
+        fun selectHandlerFor(tab: LibraryTab): (ListOverlayView.RowItem, Int) -> Unit = when (tab) {
+            LibraryTab.BOOKMARKS -> { row, _ ->
+                val bm = db.getBookmarks().firstOrNull { it.id.toString() == row.id }
+                listOverlay.hide()
+                if (bm != null) loadUrlInActiveTab(bm.url)
+            }
+            LibraryTab.HISTORY -> { row, _ ->
+                val item = db.getHistory().firstOrNull { it.id.toString() == row.id }
+                listOverlay.hide()
+                if (item != null) loadUrlInActiveTab(item.url)
+            }
+            LibraryTab.DOWNLOADS -> { row, _ ->
                 val item = db.getDownloads().firstOrNull { it.id.toString() == row.id }
                 if (item != null && !downloadHelper.openDownload(item)) {
                     toast("File not ready or no viewer")
                 }
-            },
-            onSecondary = { row, _ ->
+            }
+        }
+
+        fun secondaryHandlerFor(tab: LibraryTab): (ListOverlayView.RowItem?, Int) -> Unit = when (tab) {
+            LibraryTab.BOOKMARKS -> { row, _ ->
+                if (row != null && confirmDestructive("bm_${row.id}", "Press Del again to remove")) {
+                    db.deleteBookmark(row.id.toLong())
+                    listOverlay.updateRows(buildRowsFor(LibraryTab.BOOKMARKS))
+                }
+            }
+            LibraryTab.HISTORY -> { _, _ ->
+                if (db.getHistory().isNotEmpty() && confirmDestructive("history_clear", "Press Clear again to wipe all")) {
+                    db.clearHistory()
+                    listOverlay.updateRows(emptyList())
+                    toast("History cleared")
+                }
+            }
+            LibraryTab.DOWNLOADS -> { row, _ ->
                 if (row != null && confirmDestructive("dl_${row.id}", "Press Del again to remove")) {
                     db.deleteDownload(row.id.toLong())
-                    listOverlay.updateRows(buildRows())
+                    listOverlay.updateRows(buildRowsFor(LibraryTab.DOWNLOADS))
                 }
+            }
+        }
+
+        fun syncSoftkeysFor(tab: LibraryTab) {
+            currentListLeftLabel = if (tab == LibraryTab.HISTORY) "Clear" else "Del"
+            currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Open"
+            currentListRightLabel = "Back"
+            destructiveGuard.reset()
+            setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
+        }
+
+        lastLibraryTab = initialTab
+        listOverlay.show(
+            title = "LIBRARY",
+            rows = buildRowsFor(initialTab),
+            night = prefs.nightMode,
+            onSelect = selectHandlerFor(initialTab),
+            onSecondary = secondaryHandlerFor(initialTab),
+            tabs = tabTitles,
+            activeTab = initialTab.index,
+            onTabChanged = { newIdx ->
+                val targetTab = LibraryTab.fromIndex(newIdx)
+                lastLibraryTab = targetTab
+                listOverlay.updateTabContent(
+                    activeTab = targetTab.index,
+                    rows = buildRowsFor(targetTab),
+                    onSelect = selectHandlerFor(targetTab),
+                    onSecondary = secondaryHandlerFor(targetTab)
+                )
+                syncSoftkeysFor(targetTab)
             }
         )
         updateTopBarVisibility()
-        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
+        syncSoftkeysFor(initialTab)
     }
 
     private fun openTabSwitcher() {

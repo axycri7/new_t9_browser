@@ -40,9 +40,14 @@ class ListOverlayView @JvmOverloads constructor(
     )
 
     private val headerText = TextView(context)
+    private val tabStrip = LinearLayout(context)
     private val scrollView = ScrollView(context)
     private val listContainer = LinearLayout(context)
     private val emptyView = TextView(context)
+
+    private var tabTitles: List<String> = emptyList()
+    private var activeTabIndex: Int = 0
+    private var onTabChangedCallback: ((Int) -> Unit)? = null
 
     private data class RowBinding(
         val root: LinearLayout,
@@ -77,6 +82,10 @@ class ListOverlayView @JvmOverloads constructor(
         headerText.isSingleLine = true
         addView(headerText, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
+        tabStrip.orientation = HORIZONTAL
+        tabStrip.visibility = View.GONE
+        addView(tabStrip, LayoutParams(LayoutParams.MATCH_PARENT, dp(26)))
+
         listContainer.orientation = VERTICAL
         scrollView.addView(listContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -96,10 +105,16 @@ class ListOverlayView @JvmOverloads constructor(
         initialSelection: Int = 0,
         onSelect: (RowItem, Int) -> Unit,
         onSecondary: ((RowItem?, Int) -> Unit)? = null,
-        onCenterShortcut: (() -> Unit)? = null
+        onCenterShortcut: (() -> Unit)? = null,
+        tabs: List<String> = emptyList(),
+        activeTab: Int = 0,
+        onTabChanged: ((Int) -> Unit)? = null
     ) {
         headerText.text = title
         UiTypography.applyCompactHeadingWeight(headerText, title)
+        tabTitles = tabs
+        activeTabIndex = if (tabs.isEmpty()) 0 else activeTab.coerceIn(0, tabs.lastIndex)
+        onTabChangedCallback = onTabChanged
         items = rows
         nightMode = night
         selectedIndex = if (rows.isEmpty()) 0 else initialSelection.coerceIn(0, rows.lastIndex)
@@ -110,6 +125,21 @@ class ListOverlayView @JvmOverloads constructor(
         rebuild()
         visibility = View.VISIBLE
         bringToFront()
+    }
+
+    fun updateTabContent(
+        activeTab: Int,
+        rows: List<RowItem>,
+        onSelect: (RowItem, Int) -> Unit,
+        onSecondary: ((RowItem?, Int) -> Unit)? = null
+    ) {
+        activeTabIndex = if (tabTitles.isEmpty()) 0 else activeTab.coerceIn(0, tabTitles.lastIndex)
+        onSelectCallback = onSelect
+        onSecondaryCallback = onSecondary
+        items = rows
+        selectedIndex = 0
+        rebuild()
+        scrollView.scrollTo(0, 0)
     }
 
     fun updateRows(rows: List<RowItem>, keepSelection: Boolean = true) {
@@ -154,6 +184,22 @@ class ListOverlayView @JvmOverloads constructor(
                 }
                 true
             }
+            LogicalKey.LEFT -> {
+                if (tabTitles.size > 1) {
+                    val next = (activeTabIndex - 1 + tabTitles.size) % tabTitles.size
+                    onSelectionChanged?.invoke()
+                    onTabChangedCallback?.invoke(next)
+                }
+                true
+            }
+            LogicalKey.RIGHT -> {
+                if (tabTitles.size > 1) {
+                    val next = (activeTabIndex + 1) % tabTitles.size
+                    onSelectionChanged?.invoke()
+                    onTabChangedCallback?.invoke(next)
+                }
+                true
+            }
             LogicalKey.CENTER -> {
                 items.getOrNull(selectedIndex)?.let { onSelectCallback?.invoke(it, selectedIndex) }
                 true
@@ -184,6 +230,15 @@ class ListOverlayView @JvmOverloads constructor(
         setBackgroundColor(bg)
         headerText.setBackgroundColor(headerBg)
         headerText.setTextColor(headerFg)
+
+        if (tabTitles.isNotEmpty()) {
+            headerText.visibility = View.GONE
+            tabStrip.visibility = View.VISIBLE
+            rebuildTabStrip(headerBg, headerFg)
+        } else {
+            tabStrip.visibility = View.GONE
+            headerText.visibility = View.VISIBLE
+        }
 
         listContainer.removeAllViews()
         rowBindings.clear()
@@ -338,6 +393,50 @@ class ListOverlayView @JvmOverloads constructor(
         }
     }
 
+    private fun rebuildTabStrip(headerBg: Int, headerFg: Int) {
+        tabStrip.setBackgroundColor(headerBg)
+        tabStrip.removeAllViews()
+        val accent = ContextCompat.getColor(context, R.color.focus_highlight)
+        val inactiveFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
+        val activeBg = ContextCompat.getColor(context, R.color.selection_bg)
+
+        tabTitles.forEachIndexed { idx, label ->
+            val isActive = idx == activeTabIndex
+            val tabCell = LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(if (isActive) activeBg else Color.TRANSPARENT)
+                isFocusable = false
+                isFocusableInTouchMode = false
+                setOnClickListener {
+                    if (idx != activeTabIndex) {
+                        onSelectionChanged?.invoke()
+                        onTabChangedCallback?.invoke(idx)
+                    }
+                }
+            }
+            val tv = TextView(context).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTypeface(Typeface.DEFAULT, if (isActive) Typeface.BOLD else Typeface.NORMAL)
+                includeFontPadding = false
+                isSingleLine = true
+                gravity = Gravity.CENTER
+                setTextColor(if (isActive) Color.WHITE else inactiveFg)
+                setPadding(dp(2), 0, dp(2), 0)
+            }
+            val indicator = View(context).apply {
+                setBackgroundColor(if (isActive) accent else Color.TRANSPARENT)
+            }
+            tabCell.addView(tv, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+            tabCell.addView(indicator, LayoutParams(LayoutParams.MATCH_PARENT, dp(2.5f)))
+            tabStrip.addView(tabCell, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        }
+    }
+
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    private fun dp(value: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics).toInt()
 }
