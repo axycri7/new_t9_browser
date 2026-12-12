@@ -9,6 +9,7 @@ import android.net.http.SslError
 import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
@@ -360,29 +361,57 @@ class T9WebView @JvmOverloads constructor(
         evaluateJavascript("if (window.__t9Nav) window.__t9Nav.clearFocusRing();", null)
     }
 
+    override fun goBack() {
+        clearEditingState()
+        super.goBack()
+    }
+
+    override fun goForward() {
+        clearEditingState()
+        super.goForward()
+    }
+
+    private fun clearEditingState() {
+        if (isEditingText) {
+            isEditingText = false
+            listener?.onEditingStateChanged(false)
+        }
+    }
+
     /**
-     * Dispatches a real touch gesture into WebView at view coordinates so Chromium binds
-     * Android InputMethodManager properly when activating inputs (e.g. search boxes).
+     * Dispatches a real SOURCE_TOUCHSCREEN tap gesture into WebView at view coordinates with
+     * monotonic timestamps and a short realistic press duration so Chromium and JS touch handlers
+     * treat it identically to a finger tap.
      */
     fun dispatchSyntheticTap(viewX: Float, viewY: Float, expectTextInput: Boolean) {
-        requestFocus()
-        val downTime = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, viewX, viewY, 0)
-        val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, viewX, viewY, 0)
-        dispatchTouchEvent(down)
-        dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
-
-        if (expectTextInput) {
-            isEditingText = true
-            listener?.onEditingStateChanged(true)
-            postDelayed({
-                requestFocus()
-                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-            }, 60L)
+        if (!hasFocus()) {
+            requestFocus()
         }
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, viewX, viewY, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        dispatchTouchEvent(down)
+        down.recycle()
+
+        postDelayed({
+            val upTime = SystemClock.uptimeMillis()
+            val up = MotionEvent.obtain(downTime, upTime, MotionEvent.ACTION_UP, viewX, viewY, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            dispatchTouchEvent(up)
+            up.recycle()
+
+            if (expectTextInput) {
+                isEditingText = true
+                listener?.onEditingStateChanged(true)
+                postDelayed({
+                    requestFocus()
+                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+                }, 40L)
+            }
+        }, 30L)
     }
 
     fun exitTextInput() {
