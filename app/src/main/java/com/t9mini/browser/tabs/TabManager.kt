@@ -6,7 +6,9 @@ import com.t9mini.browser.web.T9WebView
 
 class BrowserTab(
     val id: Int,
-    val webView: T9WebView
+    val webView: T9WebView,
+    /** Non-null when spawned from another tab (e.g. Open in New/Bg Tab or Open Image). */
+    var parentTabId: Int? = null
 ) {
     var url: String = UrlNormalizer.SPEED_DIAL_URL
     var title: String = "Speed Dial"
@@ -41,7 +43,7 @@ class TabManager(
         mruIds.add(tabId)
     }
 
-    fun createTab(initialUrl: String? = null): BrowserTab {
+    fun createTab(initialUrl: String? = null, parentTabId: Int? = null): BrowserTab {
         if (tabs.size >= maxTabs) {
             val victimIdx = if (activeIndex == 0) 1 else 0
             closeTab(victimIdx)
@@ -49,7 +51,7 @@ class TabManager(
         activeTab()?.webView?.onPause()
 
         val wv = onCreateWebView(context)
-        val tab = BrowserTab(nextId++, wv)
+        val tab = BrowserTab(nextId++, wv, parentTabId = parentTabId)
         tabs.add(tab)
         activeIndex = tabs.lastIndex
         recordMru(tab.id)
@@ -57,8 +59,10 @@ class TabManager(
 
         if (!initialUrl.isNullOrBlank() && initialUrl != UrlNormalizer.SPEED_DIAL_URL) {
             tab.isSpeedDial = false
+            tab.isLoading = true
             tab.url = initialUrl
             tab.title = UrlNormalizer.displayHost(initialUrl)
+            tab.progress = 10
             wv.loadUrl(initialUrl)
         }
         return tab
@@ -67,16 +71,18 @@ class TabManager(
     /**
      * Opens a URL in a new background tab without leaving the currently active tab.
      */
-    fun createBackgroundTab(url: String): BrowserTab {
+    fun createBackgroundTab(url: String, parentTabId: Int? = null): BrowserTab {
         if (tabs.size >= maxTabs) {
             val victimIdx = if (activeIndex == 0) 1 else 0
             closeTab(victimIdx)
         }
         val wv = onCreateWebView(context)
-        val tab = BrowserTab(nextId++, wv)
+        val tab = BrowserTab(nextId++, wv, parentTabId = parentTabId)
         tab.isSpeedDial = false
+        tab.isLoading = true
         tab.url = url
         tab.title = UrlNormalizer.displayHost(url)
+        tab.progress = 10
         tabs.add(tab)
         wv.loadUrl(url)
         wv.onPause()
@@ -100,7 +106,27 @@ class TabManager(
         return switchTo(nextIdx)
     }
 
-    fun closeTab(index: Int): BrowserTab {
+    /**
+     * If the active tab was opened as a child of another still-open tab (e.g. "Open in New Tab",
+     * "Open in Bg Tab", or "Open Image"), closes the child tab and returns directly to that parent.
+     * Returns true if closed to parent, or false if the caller should fall back to Speed Dial.
+     */
+    fun closeActiveTabToParent(): Boolean {
+        val current = activeTab() ?: return false
+        val parentId = current.parentTabId ?: return false
+        val parentStillExists = resolveParentReturnIndex(
+            remainingTabIds = tabs.filter { it.id != current.id }.map { it.id },
+            parentTabId = parentId
+        ) >= 0
+        if (!parentStillExists) {
+            current.parentTabId = null
+            return false
+        }
+        closeTab(activeIndex, preferredTargetId = parentId)
+        return true
+    }
+
+    fun closeTab(index: Int, preferredTargetId: Int? = null): BrowserTab {
         if (index !in tabs.indices) return activeTab() ?: createTab()
         val closingActive = (index == activeIndex)
         val prevActiveId = activeTab()?.id
@@ -117,10 +143,15 @@ class TabManager(
         activeIndex = if (!closingActive && prevActiveId != null) {
             tabs.indexOfFirst { it.id == prevActiveId }.takeIf { it >= 0 } ?: 0
         } else {
-            // Return to most recently visited remaining tab (Opera Mini 8 behavior)
-            val mruTargetId = mruIds.lastOrNull()
-            val mruIdx = if (mruTargetId != null) tabs.indexOfFirst { it.id == mruTargetId } else -1
-            if (mruIdx >= 0) mruIdx else index.coerceAtMost(tabs.lastIndex)
+            val preferredIdx = resolveParentReturnIndex(tabs.map { it.id }, preferredTargetId)
+            if (preferredIdx >= 0) {
+                preferredIdx
+            } else {
+                // Return to most recently visited remaining tab
+                val mruTargetId = mruIds.lastOrNull()
+                val mruIdx = if (mruTargetId != null) tabs.indexOfFirst { it.id == mruTargetId } else -1
+                if (mruIdx >= 0) mruIdx else index.coerceAtMost(tabs.lastIndex)
+            }
         }
 
         val current = tabs[activeIndex]
@@ -137,5 +168,12 @@ class TabManager(
         tabs.clear()
         mruIds.clear()
         activeIndex = -1
+    }
+
+    companion object {
+        internal fun resolveParentReturnIndex(remainingTabIds: List<Int>, parentTabId: Int?): Int {
+            if (parentTabId == null) return -1
+            return remainingTabIds.indexOf(parentTabId)
+        }
     }
 }

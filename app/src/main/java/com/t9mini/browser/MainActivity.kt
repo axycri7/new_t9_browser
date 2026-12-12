@@ -897,13 +897,15 @@ class MainActivity : AppCompatActivity() {
             "exit" -> confirmExit()
             "ctx_open_new" -> {
                 if (target?.hasLink == true) {
-                    tabManager.createTab(target.href)
+                    val parentId = activeTab()?.id
+                    tabManager.createTab(target.href, parentTabId = parentId)
                     syncActiveTabUi()
                 }
             }
             "ctx_open_bg" -> {
                 if (target?.hasLink == true) {
-                    tabManager.createBackgroundTab(target.href)
+                    val parentId = activeTab()?.id
+                    tabManager.createBackgroundTab(target.href, parentTabId = parentId)
                     addressBar.setTabCount(tabManager.count())
                     toast("Opened in bg tab [${tabManager.count()}]")
                 }
@@ -930,7 +932,8 @@ class MainActivity : AppCompatActivity() {
             }
             "ctx_open_img" -> {
                 if (target?.hasImage == true) {
-                    tabManager.createTab(target.imgSrc)
+                    val parentId = activeTab()?.id
+                    tabManager.createTab(target.imgSrc, parentTabId = parentId)
                     syncActiveTabUi()
                 }
             }
@@ -1366,6 +1369,10 @@ class MainActivity : AppCompatActivity() {
                 tab.webView.goBack()
                 return
             }
+            if (tabManager.closeActiveTabToParent()) {
+                syncActiveTabUi()
+                return
+            }
             goSpeedDialInActiveTab()
             return
         }
@@ -1397,6 +1404,7 @@ class MainActivity : AppCompatActivity() {
     private fun goSpeedDialInActiveTab() {
         val tab = activeTab() ?: return
         tab.isSpeedDial = true
+        tab.parentTabId = null
         tab.isLoading = false
         tab.url = UrlNormalizer.SPEED_DIAL_URL
         tab.title = "Speed Dial"
