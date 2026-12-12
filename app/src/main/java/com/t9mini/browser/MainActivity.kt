@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +14,8 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -26,6 +29,7 @@ import com.t9mini.browser.data.BrowserPrefs
 import com.t9mini.browser.data.DownloadHelper
 import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.data.NavMode
+import com.t9mini.browser.data.SearchEngine
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
 import com.t9mini.browser.data.ZoomMode
@@ -365,12 +369,13 @@ class MainActivity : AppCompatActivity() {
                 if (raw.isBlank()) {
                     db.deleteSpeedDial(slot)
                 } else {
-                    val normalized = UrlNormalizer.normalize(raw)
+                    val normalized = UrlNormalizer.normalize(raw, prefs.searchEngine)
                     db.upsertSpeedDial(slot, UrlNormalizer.displayHost(normalized), normalized)
                 }
                 speedDialView.setItems(db.getSpeedDialItems())
             } else {
-                loadUrlInActiveTab(UrlNormalizer.normalize(raw))
+                val normalized = UrlNormalizer.normalizeDetailed(raw, prefs.searchEngine)
+                loadUrlInActiveTab(normalized.url, allowHttpFallback = normalized.autoUpgradedHttps)
             }
         }
         urlInputOverlay.onDismiss = {
@@ -502,6 +507,19 @@ class MainActivity : AppCompatActivity() {
                     isImage = mimeType.startsWith("image/", ignoreCase = true)
                 )
                 toast(res.message)
+            }
+
+            override fun onExternalUriRequested(uri: Uri) {
+                val opened = runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri))
+                }.isSuccess
+                if (!opened) {
+                    toast("No app for ${uri.scheme ?: "link"}")
+                }
+            }
+
+            override fun onHttpsFallbackToHttp(httpUrl: String) {
+                toast("HTTPS unavailable, trying HTTP")
             }
         }
     }
@@ -1167,8 +1185,14 @@ class MainActivity : AppCompatActivity() {
                 UserAgentMode.DESKTOP -> "Desktop"
                 UserAgentMode.OPERA_MINI -> "Opera Mini"
             }),
+            ListOverlayView.RowItem("search", "Search Engine", valueRight = prefs.searchEngine.label),
             ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", valueRight = if (prefs.pageScrollKeys) "ON" else "OFF"),
-            ListOverlayView.RowItem("sysnav", "Bottom Bar", valueRight = prefs.bottomBarMode.label)
+            ListOverlayView.RowItem("sysnav", "Bottom Bar", valueRight = prefs.bottomBarMode.label),
+            ListOverlayView.RowItem(
+                "clear_data",
+                "Clear Data",
+                valueRight = if (destructiveGuard.isArmedFor("clear_all_data")) "Confirm?" else "Run"
+            )
         )
 
         currentListLeftLabel = ""
@@ -1181,6 +1205,9 @@ class MainActivity : AppCompatActivity() {
             rows = buildRows(),
             night = prefs.nightMode,
             onSelect = { row, _ ->
+                if (row.id != "clear_data") {
+                    destructiveGuard.reset()
+                }
                 when (row.id) {
                     "nav" -> {
                         prefs.navMode = if (prefs.navMode == NavMode.POINTER) NavMode.FOCUS else NavMode.POINTER
@@ -1203,6 +1230,11 @@ class MainActivity : AppCompatActivity() {
                         val nextIdx = (modes.indexOf(prefs.userAgentMode) + 1) % modes.size
                         prefs.userAgentMode = modes[nextIdx]
                     }
+                    "search" -> {
+                        val engines = SearchEngine.entries
+                        val nextIdx = (engines.indexOf(prefs.searchEngine) + 1) % engines.size
+                        prefs.searchEngine = engines[nextIdx]
+                    }
                     "img" -> prefs.blockImages = !prefs.blockImages
                     "scroll28" -> prefs.pageScrollKeys = !prefs.pageScrollKeys
                     "sysnav" -> {
@@ -1211,6 +1243,14 @@ class MainActivity : AppCompatActivity() {
                         prefs.bottomBarMode = modes[nextIdx]
                         applySystemBarMode()
                         setSoftkeys("", currentListCenterLabel, "Done")
+                    }
+                    "clear_data" -> {
+                        val state = destructiveGuard.press("clear_all_data")
+                        if (state == TwoStepConfirmGuard.State.ARMED) {
+                            toast("Press OK again to clear cache, cookies & history")
+                        } else {
+                            clearAllBrowsingData()
+                        }
                     }
                 }
                 applyGlobalThemeAndSettings()
@@ -1222,15 +1262,32 @@ class MainActivity : AppCompatActivity() {
         setSoftkeys("", currentListCenterLabel, "Done")
     }
 
+    private fun clearAllBrowsingData() {
+        for (tab in tabManager.allTabs()) {
+            tab.webView.clearCache(true)
+            tab.webView.clearFormData()
+        }
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+        runCatching { WebStorage.getInstance().deleteAllData() }
+        db.clearHistory()
+        faviconManager.clearCache()
+        speedDialView.refreshFavicons()
+        toast("Cache, cookies & history cleared")
+    }
+
     private fun showPageInfo() {
         val tab = activeTab() ?: return
+        val canShare = !tab.isSpeedDial && (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
         val rows = listOf(
             ListOverlayView.RowItem("t", "Title", tab.title),
             ListOverlayView.RowItem("u", "URL", tab.url),
             ListOverlayView.RowItem("s", "Security", if (tab.url.startsWith("https://")) "HTTPS" else "HTTP")
         )
-        currentListLeftLabel = ""
-        currentListCenterLabel = ""
+        currentListLeftLabel = if (canShare) "Share" else ""
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Copy"
         currentListRightLabel = "Back"
         destructiveGuard.reset()
 
@@ -1238,10 +1295,28 @@ class MainActivity : AppCompatActivity() {
             title = "PAGE INFO",
             rows = rows,
             night = prefs.nightMode,
-            onSelect = { _, _ -> listOverlay.hide() }
+            onSelect = { row, _ ->
+                when (row.id) {
+                    "t" -> copyToClipboard("Title", tab.title)
+                    "u" -> copyToClipboard("URL", tab.url)
+                    else -> listOverlay.hide()
+                }
+            },
+            onSecondary = if (canShare) {
+                { _, _ ->
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, tab.title)
+                        putExtra(Intent.EXTRA_TEXT, tab.url)
+                    }
+                    runCatching { startActivity(Intent.createChooser(share, "Share URL")) }
+                }
+            } else {
+                null
+            }
         )
         updateTopBarVisibility()
-        setSoftkeys("", "", "Back")
+        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
     }
 
     private fun toggleNavMode() {
@@ -1289,7 +1364,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadUrlInActiveTab(url: String) {
+    private fun loadUrlInActiveTab(url: String, allowHttpFallback: Boolean = false) {
         val tab = activeTab() ?: tabManager.createTab(null)
         if (url == UrlNormalizer.SPEED_DIAL_URL) {
             goSpeedDialInActiveTab()
@@ -1302,8 +1377,7 @@ class MainActivity : AppCompatActivity() {
         tab.progress = 10
         // Attach WebView to window BEFORE loadUrl so Chromium never drops or stalls navigation
         syncActiveTabUi()
-        tab.webView.stopLoading()
-        tab.webView.loadUrl(url)
+        tab.webView.loadUrlWithFallback(url, allowHttpFallback)
     }
 
     private fun goSpeedDialInActiveTab() {

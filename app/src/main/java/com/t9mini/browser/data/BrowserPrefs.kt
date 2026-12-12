@@ -28,6 +28,10 @@ class BrowserPrefs(context: Context) {
         get() = UserAgentMode.fromCode(prefs.getString(KEY_UA_MODE, UserAgentMode.MOBILE.code))
         set(value) = prefs.edit().putString(KEY_UA_MODE, value.code).apply()
 
+    var searchEngine: SearchEngine
+        get() = SearchEngine.fromCode(prefs.getString(KEY_SEARCH_ENGINE, SearchEngine.DDG_LITE.code))
+        set(value) = prefs.edit().putString(KEY_SEARCH_ENGINE, value.code).apply()
+
     var blockImages: Boolean
         get() = prefs.getBoolean(KEY_BLOCK_IMAGES, false)
         set(value) = prefs.edit().putBoolean(KEY_BLOCK_IMAGES, value).apply()
@@ -57,6 +61,7 @@ class BrowserPrefs(context: Context) {
         private const val KEY_ZOOM_MODE = "zoom_mode"
         private const val KEY_TEXT_ZOOM = "text_zoom"
         private const val KEY_UA_MODE = "ua_mode"
+        private const val KEY_SEARCH_ENGINE = "search_engine"
         private const val KEY_BLOCK_IMAGES = "block_images"
         private const val KEY_PAGE_SCROLL_KEYS = "page_scroll_keys"
         private const val KEY_SINGLE_COLUMN = "single_column"

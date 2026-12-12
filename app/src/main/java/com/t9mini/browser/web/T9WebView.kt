@@ -4,12 +4,17 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -38,6 +43,8 @@ class T9WebView @JvmOverloads constructor(
         fun onFindMatches(activeOrdinal: Int, totalMatches: Int)
         fun onScrollChanged(scrollY: Int, oldScrollY: Int)
         fun onDownloadRequested(url: String, userAgent: String, contentDisposition: String, mimeType: String)
+        fun onExternalUriRequested(uri: Uri)
+        fun onHttpsFallbackToHttp(httpUrl: String)
     }
 
     var listener: Listener? = null
@@ -50,6 +57,7 @@ class T9WebView @JvmOverloads constructor(
     private var activeZoomMode: ZoomMode = ZoomMode.TEXT
     private var activeZoomPercent: Int = 100
     private var clearHistoryOnNextPage: Boolean = false
+    private var pendingHttpFallbackUrl: String? = null
 
     /** Live WebView physical-px / CSS-px scale tracked natively via WebViewClient.onScaleChanged. */
     var currentWebScale: Float = resources.displayMetrics.density.coerceAtLeast(1f)
@@ -93,14 +101,53 @@ class T9WebView @JvmOverloads constructor(
 
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val scheme = request.url.scheme?.lowercase()
+                val uri = request.url
+                val scheme = uri.scheme?.lowercase()
+                if (scheme == "tel" || scheme == "mailto" || scheme == "sms") {
+                    listener?.onExternalUriRequested(uri)
+                    return true
+                }
                 return scheme != "http" && scheme != "https" && scheme != "about"
             }
 
             @Deprecated("API 22-23 compatibility")
             override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
                 val lower = url.lowercase()
+                if (lower.startsWith("tel:") || lower.startsWith("mailto:") || lower.startsWith("sms:")) {
+                    listener?.onExternalUriRequested(Uri.parse(url))
+                    return true
+                }
                 return !lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("about:")
+            }
+
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                handler.cancel()
+                triggerHttpFallbackIfEligible(view, error.url)
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val code = error.errorCode
+                    val isHttpsConnectFailure = code == ERROR_CONNECT ||
+                        code == ERROR_TIMEOUT ||
+                        code == ERROR_FAILED_SSL_HANDSHAKE
+                    if (isHttpsConnectFailure && triggerHttpFallbackIfEligible(view, request.url.toString())) {
+                        return
+                    }
+                }
+                super.onReceivedError(view, request, error)
+            }
+
+            @Deprecated("API 22 compatibility")
+            override fun onReceivedError(view: WebView, errorCode: Int, description: String?, failingUrl: String?) {
+                val isHttpsConnectFailure = errorCode == ERROR_CONNECT ||
+                    errorCode == ERROR_TIMEOUT ||
+                    errorCode == ERROR_FAILED_SSL_HANDSHAKE
+                if (isHttpsConnectFailure && triggerHttpFallbackIfEligible(view, failingUrl)) {
+                    return
+                }
+                @Suppress("DEPRECATION")
+                super.onReceivedError(view, errorCode, description, failingUrl)
             }
 
             override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
@@ -128,6 +175,7 @@ class T9WebView @JvmOverloads constructor(
 
             override fun onPageCommitVisible(view: WebView, url: String) {
                 if (url == "about:blank") return
+                pendingHttpFallbackUrl = null
                 if (clearHistoryOnNextPage) {
                     clearHistoryOnNextPage = false
                     view.clearHistory()
@@ -142,6 +190,7 @@ class T9WebView @JvmOverloads constructor(
                     view.clearHistory()
                     return
                 }
+                pendingHttpFallbackUrl = null
                 if (clearHistoryOnNextPage) {
                     clearHistoryOnNextPage = false
                     view.clearHistory()
@@ -269,11 +318,38 @@ class T9WebView @JvmOverloads constructor(
     }
 
     /**
+     * Loads [url]. When [allowHttpFallback] is true (bare domain auto-prefixed with `https://`),
+     * automatically falls back once to `http://` if HTTPS connection/SSL fails.
+     * Explicit `https://` URLs never downgrade.
+     */
+    fun loadUrlWithFallback(url: String, allowHttpFallback: Boolean) {
+        pendingHttpFallbackUrl = if (allowHttpFallback && url.startsWith("https://", ignoreCase = true)) {
+            "http://" + url.substring("https://".length)
+        } else {
+            null
+        }
+        stopLoading()
+        loadUrl(url)
+    }
+
+    private fun triggerHttpFallbackIfEligible(view: WebView, failingUrl: String?): Boolean {
+        val fallback = pendingHttpFallbackUrl ?: return false
+        if (failingUrl != null && !failingUrl.startsWith("https://", ignoreCase = true)) {
+            return false
+        }
+        pendingHttpFallbackUrl = null
+        listener?.onHttpsFallbackToHttp(fallback)
+        view.post { view.loadUrl(fallback) }
+        return true
+    }
+
+    /**
      * Clears the rendered webpage and back-forward stack when returning to Speed Dial,
      * so opening another site starts clean without flashing or navigating back into the old site.
      */
     fun resetForSpeedDial() {
         stopLoading()
+        pendingHttpFallbackUrl = null
         isEditingText = false
         clearHistoryOnNextPage = true
         clearHistory()

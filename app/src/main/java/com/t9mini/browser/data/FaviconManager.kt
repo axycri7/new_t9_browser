@@ -144,6 +144,17 @@ class FaviconManager(context: Context) {
         return memCache.get(host)?.takeIf { !it.isRecycled }
     }
 
+    fun clearCache() {
+        memCache.evictAll()
+        synchronized(inFlightLock) {
+            negativeCache.clear()
+            fetchedTouchUrls.clear()
+        }
+        ioExecutor.execute {
+            diskDir.listFiles()?.forEach { it.delete() }
+        }
+    }
+
     fun shutdown() {
         ioExecutor.shutdownNow()
         memCache.evictAll()

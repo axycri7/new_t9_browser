@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.AttributeSet
@@ -69,6 +70,7 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.isFocusable = false
         editText.isFocusableInTouchMode = false
         editText.hint = context.getString(R.string.url_hint)
+        editText.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         editText.isSingleLine = true
         editText.imeOptions = EditorInfo.IME_ACTION_GO
@@ -115,7 +117,11 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.isFocusable = true
         editText.isFocusableInTouchMode = true
         editText.setText(clean)
-        editText.setSelection(clean.length)
+        if (clean.isNotEmpty()) {
+            editText.selectAll()
+        } else {
+            editText.setSelection(0)
+        }
 
         visibility = View.VISIBLE
         bringToFront()

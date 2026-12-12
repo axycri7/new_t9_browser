@@ -65,6 +65,19 @@ enum class UserAgentMode(val code: String, val label: String, val uaString: Stri
     }
 }
 
+enum class SearchEngine(val code: String, val label: String, val queryUrlPrefix: String) {
+    BING("bing", "Bing", "https://www.bing.com/search?q="),
+    GOOGLE("google", "Google", "https://www.google.com/search?q="),
+    DDG_LITE("ddg_lite", "DDG Lite", "https://lite.duckduckgo.com/lite/?q="),
+    BAIDU("baidu", "Baidu", "https://m.baidu.com/s?word="),
+    FROGFIND("frogfind", "FrogFind", "http://frogfind.com/?q=");
+
+    companion object {
+        fun fromCode(code: String?): SearchEngine =
+            entries.firstOrNull { it.code == code } ?: DDG_LITE
+    }
+}
+
 data class SpeedDialItem(
     val slot: Int, // 1..9
     val title: String,
