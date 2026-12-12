@@ -31,6 +31,7 @@ import com.t9mini.browser.device.SoftkeyBarAdapterFactory
 import com.t9mini.browser.input.KeyMapConfig
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 import com.t9mini.browser.input.ShortcutChordController
+import com.t9mini.browser.input.TwoStepConfirmGuard
 import com.t9mini.browser.tabs.BrowserTab
 import com.t9mini.browser.tabs.TabManager
 import com.t9mini.browser.ui.AddressBarView
@@ -83,6 +84,27 @@ class MainActivity : AppCompatActivity() {
     private var lastTopBoundaryUpMs: Long = 0L
 
     private val uiHandler = Handler(Looper.getMainLooper())
+    private val destructiveGuard = TwoStepConfirmGuard(timeoutMs = 2500L)
+    private var currentListLeftLabel: String = ""
+    private var currentListCenterLabel: String = ""
+    private var currentListRightLabel: String = ""
+    private val resetDestructiveSoftkeyRunnable = Runnable {
+        destructiveGuard.reset()
+        if (listOverlay.isShowing() && currentListLeftLabel.isNotEmpty()) {
+            setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
+        }
+    }
+
+    private var backPressedOnWeb: Boolean = false
+    private var backLongPressFired: Boolean = false
+    private val backLongPressRunnable = Runnable {
+        if (backPressedOnWeb && !isAnyOverlayShowing() && activeTabIsWeb()) {
+            backLongPressFired = true
+            goSpeedDialInActiveTab()
+            toast("Speed Dial")
+        }
+    }
+
     private var holdingChordPrefix: ShortcutChordController.Prefix = ShortcutChordController.Prefix.NONE
     private val showChordHintRunnable = Runnable {
         when (holdingChordPrefix) {
@@ -94,7 +116,6 @@ class MainActivity : AppCompatActivity() {
     private val hideChordHintTimeoutRunnable = Runnable {
         shortcutHintOverlay.hide()
         addressBar.setChordHint(null)
-        addressBar.setModeIndicator(prefs.navMode.badge)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -309,7 +330,11 @@ class MainActivity : AppCompatActivity() {
         menuOverlay.onSelect = { item -> handleMenuSelection(item.id) }
         menuOverlay.onDismiss = { updateSoftkeyLabels() }
 
-        listOverlay.onDismiss = { updateSoftkeyLabels() }
+        listOverlay.onSelectionChanged = { disarmDestructiveAction() }
+        listOverlay.onDismiss = {
+            disarmDestructiveAction()
+            updateSoftkeyLabels()
+        }
 
         urlInputOverlay.onQuerySuggestions = { q -> db.searchSuggestions(q) }
         urlInputOverlay.onSubmitUrl = { raw ->
@@ -448,7 +473,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dispatchLogicalKey(key: LogicalKey, action: Int, repeatCount: Int = 0): Boolean {
-        // 1. URL input overlay active: trap focus inside EditText, let T9 typing flow to IME
+        // 1. URL input overlay active: trap focus inside EditText, protect T9 IME Center word selection
         if (urlInputOverlay.isShowing()) {
             if (action == KeyEvent.ACTION_DOWN) {
                 return urlInputOverlay.handleKeyDown(key)
@@ -458,7 +483,6 @@ class MainActivity : AppCompatActivity() {
             }
             return key == LogicalKey.RIGHT_SOFTKEY ||
                 key == LogicalKey.LEFT_SOFTKEY ||
-                key == LogicalKey.CENTER ||
                 key == LogicalKey.UP ||
                 key == LogicalKey.DOWN
         }
@@ -546,17 +570,38 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
-        // 7. Softkeys on main browser screen
-        if (action == KeyEvent.ACTION_DOWN) {
-            if (key == LogicalKey.LEFT_SOFTKEY) {
+        // 7. Softkeys on main browser screen (long-press Back on webpage jumps straight to Speed Dial)
+        if (key == LogicalKey.LEFT_SOFTKEY) {
+            if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
                 openMainMenu()
+            }
+            return true
+        }
+        if (key == LogicalKey.RIGHT_SOFTKEY) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (repeatCount == 0) {
+                    if (activeTabIsWeb()) {
+                        backPressedOnWeb = true
+                        backLongPressFired = false
+                        uiHandler.removeCallbacks(backLongPressRunnable)
+                        uiHandler.postDelayed(backLongPressRunnable, 550L)
+                    } else {
+                        handleBackNavigation()
+                    }
+                }
+                return true
+            } else if (action == KeyEvent.ACTION_UP) {
+                if (backPressedOnWeb) {
+                    val firedLong = backLongPressFired
+                    backPressedOnWeb = false
+                    backLongPressFired = false
+                    uiHandler.removeCallbacks(backLongPressRunnable)
+                    if (!firedLong) {
+                        handleBackNavigation()
+                    }
+                }
                 return true
             }
-            if (key == LogicalKey.RIGHT_SOFTKEY) {
-                handleBackNavigation()
-                return true
-            }
-        } else if (key == LogicalKey.LEFT_SOFTKEY || key == LogicalKey.RIGHT_SOFTKEY) {
             return true
         }
 
@@ -612,7 +657,31 @@ class MainActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(hideChordHintTimeoutRunnable)
         shortcutHintOverlay.hide()
         addressBar.setChordHint(null)
-        addressBar.setModeIndicator(prefs.navMode.badge)
+    }
+
+    private fun disarmDestructiveAction() {
+        uiHandler.removeCallbacks(resetDestructiveSoftkeyRunnable)
+        if (destructiveGuard.isArmedFor("history_clear") || currentListLeftLabel.isNotEmpty()) {
+            destructiveGuard.reset()
+            if (listOverlay.isShowing() && currentListLeftLabel.isNotEmpty()) {
+                setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
+            }
+        } else {
+            destructiveGuard.reset()
+        }
+    }
+
+    private fun confirmDestructive(targetKey: String, hintToast: String): Boolean {
+        val state = destructiveGuard.press(targetKey)
+        uiHandler.removeCallbacks(resetDestructiveSoftkeyRunnable)
+        if (state == TwoStepConfirmGuard.State.ARMED) {
+            setSoftkeys("Confirm?", currentListCenterLabel, currentListRightLabel)
+            toast(hintToast)
+            uiHandler.postDelayed(resetDestructiveSoftkeyRunnable, 2500L)
+            return false
+        }
+        setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
+        return true
     }
 
     private fun toggleFullscreen() {
@@ -654,55 +723,58 @@ class MainActivity : AppCompatActivity() {
         val tab = activeTab()
         val isSpeedDial = tab?.isSpeedDial != false
         val items = ArrayList<OperaMenuOverlay.MenuItem>()
-        items.add(OperaMenuOverlay.MenuItem("url", "Enter Address", "#1"))
+        items.add(OperaMenuOverlay.MenuItem("url", "Enter Address", "#1", R.drawable.ic_search))
         if (!isSpeedDial && tab?.webView?.canGoForward() == true) {
-            items.add(OperaMenuOverlay.MenuItem("forward", "Forward", "→"))
+            items.add(OperaMenuOverlay.MenuItem("forward", "Forward", "→", R.drawable.ic_forward))
         }
-        items.add(OperaMenuOverlay.MenuItem("tabs", "Tabs (${tabManager.count()})", "*#"))
-        items.add(OperaMenuOverlay.MenuItem("bookmarks", "Bookmarks", "#2"))
+        items.add(OperaMenuOverlay.MenuItem("tabs", "Tabs", "*#", R.drawable.ic_tabs))
+        items.add(OperaMenuOverlay.MenuItem("bookmarks", "Bookmarks", "#2", R.drawable.ic_star))
         if (isSpeedDial) {
-            items.add(OperaMenuOverlay.MenuItem("edit_sd", "Edit Dial #${speedDialView.getSelectedSlot()}", ""))
+            items.add(OperaMenuOverlay.MenuItem("edit_sd", "Edit Dial #${speedDialView.getSelectedSlot()}", "", R.drawable.ic_edit))
         } else {
-            items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", ""))
+            items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", "", R.drawable.ic_add))
         }
-        items.add(OperaMenuOverlay.MenuItem("history", "History", "#5"))
-        items.add(OperaMenuOverlay.MenuItem("downloads", "Downloads", "*8"))
+        items.add(OperaMenuOverlay.MenuItem("history", "History", "#5", R.drawable.ic_history))
+        items.add(OperaMenuOverlay.MenuItem("downloads", "Downloads", "*8", R.drawable.ic_download))
         if (!isSpeedDial) {
-            items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3"))
+            items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3", R.drawable.ic_search))
         } else {
-            items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1"))
+            items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1", R.drawable.ic_add))
         }
-        items.add(OperaMenuOverlay.MenuItem("nav_mode", "Mode: ${prefs.navMode.badge}", "#8"))
-        items.add(OperaMenuOverlay.MenuItem("night", if (prefs.nightMode) "Night: ON" else "Night: OFF", "#9"))
-        items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7"))
+        items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
 
-        menuOverlay.show(items, prefs.nightMode)
+        menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.LEFT_SOFTKEY)
         updateTopBarVisibility()
-        setSoftkeys("Select", "", "Close")
+        // Anti-mispress: Left softkey no longer confirms item #1
+        setSoftkeys("", "Select", "Close")
     }
 
     private fun openLinkContextMenu(target: WebTargetInfo?) {
         contextMenuTarget = target
         val items = ArrayList<OperaMenuOverlay.MenuItem>()
         if (target?.hasLink == true) {
-            items.add(OperaMenuOverlay.MenuItem("ctx_open_new", "Open in New Tab", ""))
-            items.add(OperaMenuOverlay.MenuItem("ctx_open_bg", "Open in Bg Tab", ""))
-            items.add(OperaMenuOverlay.MenuItem("ctx_copy_link", "Copy Link", ""))
-            items.add(OperaMenuOverlay.MenuItem("ctx_bm_link", "Bookmark Link", ""))
+            items.add(OperaMenuOverlay.MenuItem("ctx_open_new", "Open in New Tab", "", R.drawable.ic_add))
+            items.add(OperaMenuOverlay.MenuItem("ctx_open_bg", "Open in Bg Tab", "", R.drawable.ic_tabs))
+            items.add(OperaMenuOverlay.MenuItem("ctx_copy_link", "Copy Link", "", R.drawable.ic_copy))
+            items.add(OperaMenuOverlay.MenuItem("ctx_bm_link", "Bookmark Link", "", R.drawable.ic_star))
         }
         if (target?.hasImage == true) {
-            items.add(OperaMenuOverlay.MenuItem("ctx_save_img", "Save Image", ""))
-            items.add(OperaMenuOverlay.MenuItem("ctx_open_img", "Open Image", ""))
-            items.add(OperaMenuOverlay.MenuItem("ctx_copy_img", "Copy Image URL", ""))
+            items.add(OperaMenuOverlay.MenuItem("ctx_save_img", "Save Image", "", R.drawable.ic_download))
+            items.add(OperaMenuOverlay.MenuItem("ctx_open_img", "Open Image", "", R.drawable.ic_image))
+            items.add(OperaMenuOverlay.MenuItem("ctx_copy_img", "Copy Image URL", "", R.drawable.ic_copy))
         }
-        items.add(OperaMenuOverlay.MenuItem("ctx_zoom", "Zoom: ${prefs.textZoom}%", "5"))
-        items.add(OperaMenuOverlay.MenuItem("ctx_reflow", if (prefs.singleColumn) "Single Col: ON" else "Single Col: OFF", ""))
-        items.add(OperaMenuOverlay.MenuItem("ctx_reload", "Reload Page", "#0"))
-        items.add(OperaMenuOverlay.MenuItem("ctx_copy_page", "Copy Page URL", ""))
+        if (items.isEmpty()) {
+            // No specific link/image under pointer: show clean page-level actions
+            items.add(OperaMenuOverlay.MenuItem("ctx_reload", "Reload Page", "#0", R.drawable.ic_refresh))
+            items.add(OperaMenuOverlay.MenuItem("ctx_copy_page", "Copy Page URL", "", R.drawable.ic_copy))
+            items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", "", R.drawable.ic_star))
+            items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3", R.drawable.ic_search))
+            items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
+        }
 
-        menuOverlay.show(items, prefs.nightMode)
+        menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.DIGIT_1)
         updateTopBarVisibility()
-        setSoftkeys("Select", "", "Close")
+        setSoftkeys("", "Select", "Close")
     }
 
     private fun handleMenuSelection(id: String) {
@@ -853,25 +925,28 @@ class MainActivity : AppCompatActivity() {
                 ListOverlayView.RowItem(it.id.toString(), it.title, UrlNormalizer.displayHost(it.url))
             }
 
+        currentListLeftLabel = "Del"
+        currentListCenterLabel = "Open"
+        currentListRightLabel = "Back"
+        destructiveGuard.reset()
+
         listOverlay.show(
-            title = "BOOKMARKS (Left=Del)",
+            title = "BOOKMARKS",
             rows = buildRows(),
             night = prefs.nightMode,
-            leftActionLabel = "Del",
-            centerActionLabel = "Open",
-            rightActionLabel = "Back",
             onSelect = { row, _ ->
                 val bm = db.getBookmarks().firstOrNull { it.id.toString() == row.id }
                 listOverlay.hide()
                 if (bm != null) loadUrlInActiveTab(bm.url)
             },
             onSecondary = { row, _ ->
-                if (row != null) {
+                if (row != null && confirmDestructive("bm_${row.id}", "Press Del again to remove")) {
                     db.deleteBookmark(row.id.toLong())
                     listOverlay.updateRows(buildRows())
                 }
             }
         )
+        updateTopBarVisibility()
         setSoftkeys("Del", "Open", "Back")
     }
 
@@ -881,24 +956,29 @@ class MainActivity : AppCompatActivity() {
                 ListOverlayView.RowItem(it.id.toString(), it.title, UrlNormalizer.displayHost(it.url))
             }
 
+        currentListLeftLabel = "Clear"
+        currentListCenterLabel = "Open"
+        currentListRightLabel = "Back"
+        destructiveGuard.reset()
+
         listOverlay.show(
-            title = "HISTORY (Left=Clear All)",
+            title = "HISTORY",
             rows = buildRows(),
             night = prefs.nightMode,
-            leftActionLabel = "Clear",
-            centerActionLabel = "Open",
-            rightActionLabel = "Back",
             onSelect = { row, _ ->
                 val item = db.getHistory().firstOrNull { it.id.toString() == row.id }
                 listOverlay.hide()
                 if (item != null) loadUrlInActiveTab(item.url)
             },
             onSecondary = { _, _ ->
-                db.clearHistory()
-                listOverlay.updateRows(emptyList())
-                toast("History cleared")
+                if (db.getHistory().isNotEmpty() && confirmDestructive("history_clear", "Press Clear again to wipe all")) {
+                    db.clearHistory()
+                    listOverlay.updateRows(emptyList())
+                    toast("History cleared")
+                }
             }
         )
+        updateTopBarVisibility()
         setSoftkeys("Clear", "Open", "Back")
     }
 
@@ -913,13 +993,15 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
+        currentListLeftLabel = "Del"
+        currentListCenterLabel = "Open"
+        currentListRightLabel = "Back"
+        destructiveGuard.reset()
+
         listOverlay.show(
-            title = "DOWNLOADS (Left=Del)",
+            title = "DOWNLOADS",
             rows = buildRows(),
             night = prefs.nightMode,
-            leftActionLabel = "Del",
-            centerActionLabel = "Open",
-            rightActionLabel = "Back",
             onSelect = { row, _ ->
                 val item = db.getDownloads().firstOrNull { it.id.toString() == row.id }
                 if (item != null && !downloadHelper.openDownload(item)) {
@@ -927,7 +1009,7 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onSecondary = { row, _ ->
-                if (row != null) {
+                if (row != null && confirmDestructive("dl_${row.id}", "Press Del again to remove")) {
                     db.deleteDownload(row.id.toLong())
                     listOverlay.updateRows(buildRows())
                 }
@@ -940,9 +1022,9 @@ class MainActivity : AppCompatActivity() {
     private fun openTabSwitcher() {
         fun buildRows(): List<ListOverlayView.RowItem> {
             val rows = ArrayList<ListOverlayView.RowItem>()
-            rows.add(ListOverlayView.RowItem("NEW", "+ New Tab", "Open Speed Dial"))
+            rows.add(ListOverlayView.RowItem("NEW", "+ New Tab"))
             tabManager.allTabs().forEachIndexed { idx, t ->
-                val marker = if (idx == tabManager.activeIndex) "*" else ""
+                val marker = if (idx == tabManager.activeIndex) "▶ " else ""
                 rows.add(
                     ListOverlayView.RowItem(
                         id = "TAB_$idx",
@@ -954,13 +1036,15 @@ class MainActivity : AppCompatActivity() {
             return rows
         }
 
+        currentListLeftLabel = "Close"
+        currentListCenterLabel = "Open"
+        currentListRightLabel = "Back"
+        destructiveGuard.reset()
+
         listOverlay.show(
-            title = "TABS (${tabManager.count()}/8) Left=Close",
+            title = "TABS (${tabManager.count()}/8)",
             rows = buildRows(),
             night = prefs.nightMode,
-            leftActionLabel = "Close",
-            centerActionLabel = "Open",
-            rightActionLabel = "Back",
             initialSelection = tabManager.activeIndex + 1,
             onSelect = { row, _ ->
                 listOverlay.hide()
@@ -981,29 +1065,36 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         )
+        updateTopBarVisibility()
         setSoftkeys("Close", "Open", "Back")
     }
 
     private fun openSettings() {
         fun buildRows(): List<ListOverlayView.RowItem> = listOf(
-            ListOverlayView.RowItem("nav", "Nav Mode", "D-Pad navigation style", prefs.navMode.label),
-            ListOverlayView.RowItem("night", "Night Mode", "Dark UI + inverted pages", if (prefs.nightMode) "ON" else "OFF"),
-            ListOverlayView.RowItem("zoom", "Text Size", "Page font scaling (key 5)", "${prefs.textZoom}%"),
-            ListOverlayView.RowItem("reflow", "Single Column", "Wrap wide pages to screen", if (prefs.singleColumn) "ON" else "OFF"),
-            ListOverlayView.RowItem("autohide", "Auto-Hide Bar", "Hide top bar while scrolling", if (prefs.autoHideTopBar) "ON" else "OFF"),
-            ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
-            ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
-            ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", "4-way fast page scroll keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
-            ListOverlayView.RowItem("sysnav", "Bottom Bar", "Softkey & nav bar mode", prefs.bottomBarMode.label)
+            ListOverlayView.RowItem("nav", "Nav Mode", valueRight = if (prefs.navMode == NavMode.POINTER) "Pointer" else "Focus"),
+            ListOverlayView.RowItem("night", "Night Mode", valueRight = if (prefs.nightMode) "ON" else "OFF"),
+            ListOverlayView.RowItem("zoom", "Text Size", valueRight = "${prefs.textZoom}%"),
+            ListOverlayView.RowItem("reflow", "Single Column", valueRight = if (prefs.singleColumn) "ON" else "OFF"),
+            ListOverlayView.RowItem("autohide", "Auto-Hide Bar", valueRight = if (prefs.autoHideTopBar) "ON" else "OFF"),
+            ListOverlayView.RowItem("img", "Load Images", valueRight = if (prefs.blockImages) "OFF" else "ON"),
+            ListOverlayView.RowItem("ua", "User-Agent", valueRight = when (prefs.userAgentMode) {
+                UserAgentMode.MOBILE -> "Mobile"
+                UserAgentMode.DESKTOP -> "Desktop"
+                UserAgentMode.OPERA_MINI -> "Opera Mini"
+            }),
+            ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", valueRight = if (prefs.pageScrollKeys) "ON" else "OFF"),
+            ListOverlayView.RowItem("sysnav", "Bottom Bar", valueRight = prefs.bottomBarMode.label)
         )
+
+        currentListLeftLabel = ""
+        currentListCenterLabel = "Toggle"
+        currentListRightLabel = "Done"
+        destructiveGuard.reset()
 
         listOverlay.show(
             title = "SETTINGS",
             rows = buildRows(),
             night = prefs.nightMode,
-            leftActionLabel = "Toggle",
-            centerActionLabel = "",
-            rightActionLabel = "Done",
             onSelect = { row, _ ->
                 when (row.id) {
                     "nav" -> {
@@ -1033,14 +1124,16 @@ class MainActivity : AppCompatActivity() {
                         val nextIdx = (modes.indexOf(prefs.bottomBarMode) + 1) % modes.size
                         prefs.bottomBarMode = modes[nextIdx]
                         applySystemBarMode()
-                        setSoftkeys("Toggle", "", "Done")
+                        setSoftkeys("", "Toggle", "Done")
                     }
                 }
                 applyGlobalThemeAndSettings()
                 listOverlay.updateRows(buildRows(), keepSelection = true)
             }
         )
-        setSoftkeys("Toggle", "", "Done")
+        updateTopBarVisibility()
+        // Anti-mispress: Left Softkey unbound; Center toggles, Right exits
+        setSoftkeys("", "Toggle", "Done")
     }
 
     private fun showPageInfo() {
@@ -1048,20 +1141,21 @@ class MainActivity : AppCompatActivity() {
         val rows = listOf(
             ListOverlayView.RowItem("t", "Title", tab.title),
             ListOverlayView.RowItem("u", "URL", tab.url),
-            ListOverlayView.RowItem("n", "Navigation", prefs.navMode.label),
-            ListOverlayView.RowItem("ua", "User-Agent", prefs.userAgentMode.label),
-            ListOverlayView.RowItem("z", "Text Zoom", "${prefs.textZoom}%")
+            ListOverlayView.RowItem("s", "Security", if (tab.url.startsWith("https://")) "HTTPS" else "HTTP")
         )
+        currentListLeftLabel = ""
+        currentListCenterLabel = ""
+        currentListRightLabel = "Back"
+        destructiveGuard.reset()
+
         listOverlay.show(
             title = "PAGE INFO",
             rows = rows,
             night = prefs.nightMode,
-            leftActionLabel = "OK",
-            centerActionLabel = "",
-            rightActionLabel = "Back",
             onSelect = { _, _ -> listOverlay.hide() }
         )
-        setSoftkeys("OK", "", "Back")
+        updateTopBarVisibility()
+        setSoftkeys("", "", "Back")
     }
 
     private fun toggleNavMode() {
@@ -1168,7 +1262,8 @@ class MainActivity : AppCompatActivity() {
         addressBar.setTitleOrUrl(
             text = display,
             isSecure = tab.url.startsWith("https://"),
-            isLoading = tab.isLoading
+            isLoading = tab.isLoading,
+            isHome = tab.isSpeedDial
         )
     }
 
@@ -1178,7 +1273,6 @@ class MainActivity : AppCompatActivity() {
         softkeyBar.applyTheme(night)
         speedDialView.applyTheme(night)
         findBar.applyTheme(night)
-        addressBar.setModeIndicator(prefs.navMode.badge)
 
         navController.pageScrollKeysEnabled = prefs.pageScrollKeys
         navController.setMode(prefs.navMode)

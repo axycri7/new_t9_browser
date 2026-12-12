@@ -35,11 +35,13 @@ class ShortcutHintOverlay @JvmOverloads constructor(
         card.orientation = LinearLayout.VERTICAL
         card.setPadding(dp(5), dp(4), dp(5), dp(4))
 
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         titleView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        titleView.includeFontPadding = false
 
-        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+        bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
         bodyView.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
+        bodyView.includeFontPadding = false
         bodyView.setLineSpacing(dp(1).toFloat(), 1f)
 
         card.addView(titleView)

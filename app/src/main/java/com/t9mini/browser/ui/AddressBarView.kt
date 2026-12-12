@@ -2,22 +2,25 @@ package com.t9mini.browser.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
 
 /**
- * 24dp Opera Mini 8 style compact top bar engineered for 225dp wide screens.
- * Displays status badge, single-line title/URL, chord indicator, tab count badge,
- * and a 2dp bottom loading progress strip.
+ * 26dp Opera Mini 8 style compact top bar engineered for sw225dp screens.
+ * Displays vector status icon (HTTPS lock / HTTP globe / Home / Loading), larger 12.5sp title,
+ * transient chord prefix indicator (#_ / *_), boxed tab counter, and 2dp loading progress strip.
  */
 class AddressBarView @JvmOverloads constructor(
     context: Context,
@@ -25,9 +28,9 @@ class AddressBarView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
 
     private val row = LinearLayout(context)
-    private val statusIcon = TextView(context)
+    private val statusIcon = ImageView(context)
     private val titleView = TextView(context)
-    private val modeBadge = TextView(context)
+    private val chordBadge = TextView(context)
     private val tabBadge = TextView(context)
     private val progressTrack = View(context)
     private val progressFill = View(context)
@@ -50,49 +53,52 @@ class AddressBarView @JvmOverloads constructor(
         row.gravity = Gravity.CENTER_VERTICAL
         row.setPadding(padH, 0, padH, progHeight)
 
-        statusIcon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-        statusIcon.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        statusIcon.setPadding(0, 0, dp(3), 0)
-        statusIcon.text = "●"
+        val iconSize = dp(13)
+        statusIcon.scaleType = ImageView.ScaleType.FIT_CENTER
+        statusIcon.setImageResource(R.drawable.ic_home)
+        val iconLp = LinearLayout.LayoutParams(iconSize, iconSize).apply {
+            rightMargin = dp(3)
+        }
 
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         titleView.isSingleLine = true
         titleView.ellipsize = TextUtils.TruncateAt.END
+        titleView.includeFontPadding = false
+        titleView.gravity = Gravity.CENTER_VERTICAL
         titleView.setPadding(dp(4), dp(1), dp(4), dp(1))
         titleView.setOnClickListener { onAddressClick?.invoke() }
         titleView.isFocusable = false
         titleView.isFocusableInTouchMode = false
 
-        modeBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-        modeBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        modeBadge.setPadding(dp(3), 0, dp(3), 0)
-        modeBadge.text = "PTR"
+        chordBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        chordBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        chordBadge.setPadding(dp(3), 0, dp(2), 0)
+        chordBadge.visibility = View.GONE
 
-        tabBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        tabBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
         tabBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        tabBadge.includeFontPadding = false
+        tabBadge.gravity = Gravity.CENTER
+        tabBadge.minWidth = dp(17)
         tabBadge.setPadding(dp(3), dp(1), dp(3), dp(1))
-        tabBadge.text = "[1]"
+        tabBadge.text = "1"
         tabBadge.setOnClickListener { onTabsClick?.invoke() }
         tabBadge.isFocusable = false
         tabBadge.isFocusableInTouchMode = false
 
-        row.addView(statusIcon, LinearLayout.LayoutParams(
+        row.addView(statusIcon, iconLp)
+        row.addView(titleView, LinearLayout.LayoutParams(0, dp(20), 1f))
+        row.addView(chordBadge, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ))
-        row.addView(titleView, LinearLayout.LayoutParams(
-            0,
+        val tabLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
-            1f
-        ))
-        row.addView(modeBadge, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
-        row.addView(tabBadge, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ))
+            dp(17)
+        ).apply {
+            leftMargin = dp(3)
+        }
+        row.addView(tabBadge, tabLp)
 
         addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -111,47 +117,45 @@ class AddressBarView @JvmOverloads constructor(
         val urlBg = ContextCompat.getColor(context, if (night) R.color.url_box_bg_night else R.color.url_box_bg_light)
         val urlText = ContextCompat.getColor(context, if (night) R.color.url_box_text_night else R.color.url_box_text_light)
         val chromeText = ContextCompat.getColor(context, if (night) R.color.chrome_text_night else R.color.chrome_text_light)
-        val subText = ContextCompat.getColor(context, R.color.chrome_subtext_light)
 
         setBackgroundColor(bg)
-        titleView.setBackgroundColor(urlBg)
+        titleView.background = GradientDrawable().apply {
+            setColor(urlBg)
+            cornerRadius = dp(2).toFloat()
+        }
         titleView.setTextColor(urlText)
-        statusIcon.setTextColor(subText)
-        modeBadge.setTextColor(subText)
         tabBadge.setTextColor(chromeText)
+        tabBadge.background = GradientDrawable().apply {
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(1), chromeText)
+            cornerRadius = dp(2).toFloat()
+        }
+        chordBadge.setTextColor(ContextCompat.getColor(context, R.color.focus_highlight))
     }
 
-    fun setTitleOrUrl(text: String, isSecure: Boolean, isLoading: Boolean) {
+    fun setTitleOrUrl(text: String, isSecure: Boolean, isLoading: Boolean, isHome: Boolean = false) {
         titleView.text = text
         UiTypography.applyCompactHeadingWeight(titleView, text)
-        statusIcon.text = when {
-            isLoading -> "↻"
-            isSecure -> "S"
-            else -> "•"
+        val (resId, tint) = when {
+            isLoading -> R.drawable.ic_refresh to ContextCompat.getColor(context, R.color.progress_accent)
+            isHome -> R.drawable.ic_home to ContextCompat.getColor(context, R.color.chrome_text_light)
+            isSecure -> R.drawable.ic_lock to Color.parseColor("#5CD685")
+            else -> R.drawable.ic_globe to ContextCompat.getColor(context, R.color.chrome_subtext_light)
         }
-        statusIcon.setTextColor(
-            when {
-                isLoading -> ContextCompat.getColor(context, R.color.progress_accent)
-                isSecure -> Color.parseColor("#5CD685")
-                else -> ContextCompat.getColor(context, R.color.chrome_subtext_light)
-            }
-        )
+        statusIcon.setImageResource(resId)
+        statusIcon.setColorFilter(tint, PorterDuff.Mode.SRC_IN)
     }
 
     fun setTabCount(count: Int) {
-        tabBadge.text = "[$count]"
-    }
-
-    fun setModeIndicator(label: String) {
-        modeBadge.text = label
+        tabBadge.text = count.toString()
     }
 
     fun setChordHint(prefix: String?) {
         if (prefix != null) {
-            modeBadge.text = prefix
-            modeBadge.setTextColor(ContextCompat.getColor(context, R.color.focus_highlight))
+            chordBadge.text = prefix
+            chordBadge.visibility = View.VISIBLE
         } else {
-            modeBadge.setTextColor(ContextCompat.getColor(context, R.color.chrome_subtext_light))
+            chordBadge.visibility = View.GONE
         }
     }
 

@@ -17,8 +17,9 @@ import com.t9mini.browser.input.KeyMapConfig
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
 /**
- * Unified ultra-compact full-viewport overlay list for Bookmarks, History, Tabs, and Settings.
- * Designed for 225x352dp content region: zero wasted padding, crisp D-pad highlight, 1-9 jump.
+ * Unified compact full-viewport overlay list for Bookmarks, History, Tabs, Downloads, and Settings.
+ * Larger 13sp primary typography with minimal vertical whitespace for sw225dp screens.
+ * Left Softkey ONLY triggers secondary action when provided (never duplicates Center confirm).
  */
 class ListOverlayView @JvmOverloads constructor(
     context: Context,
@@ -44,22 +45,17 @@ class ListOverlayView @JvmOverloads constructor(
 
     private var onSelectCallback: ((RowItem, Int) -> Unit)? = null
     private var onSecondaryCallback: ((RowItem?, Int) -> Unit)? = null
+    var onSelectionChanged: (() -> Unit)? = null
     var onDismiss: (() -> Unit)? = null
-
-    var leftSoftkeyLabel: String = ""
-        private set
-    var centerSoftkeyLabel: String = "Select"
-        private set
-    var rightSoftkeyLabel: String = "Back"
-        private set
 
     init {
         orientation = VERTICAL
         visibility = View.GONE
 
-        headerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        headerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         headerText.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        headerText.setPadding(dp(4), dp(3), dp(4), dp(3))
+        headerText.includeFontPadding = false
+        headerText.setPadding(dp(4), dp(2), dp(4), dp(2))
         headerText.isSingleLine = true
         addView(headerText, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -67,9 +63,9 @@ class ListOverlayView @JvmOverloads constructor(
         scrollView.addView(listContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
-        emptyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        emptyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         emptyView.gravity = Gravity.CENTER
-        emptyView.setPadding(dp(8), dp(16), dp(8), dp(16))
+        emptyView.setPadding(dp(8), dp(14), dp(8), dp(14))
         emptyView.text = "(Empty)"
         emptyView.visibility = View.GONE
         addView(emptyView, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -79,25 +75,21 @@ class ListOverlayView @JvmOverloads constructor(
         title: String,
         rows: List<RowItem>,
         night: Boolean,
-        leftActionLabel: String = "",
-        centerActionLabel: String = "Select",
-        rightActionLabel: String = "Back",
         initialSelection: Int = 0,
         onSelect: (RowItem, Int) -> Unit,
         onSecondary: ((RowItem?, Int) -> Unit)? = null
     ) {
         headerText.text = title
+        UiTypography.applyCompactHeadingWeight(headerText, title)
         items = rows
         nightMode = night
-        leftSoftkeyLabel = leftActionLabel
-        centerSoftkeyLabel = centerActionLabel
-        rightSoftkeyLabel = rightActionLabel
         selectedIndex = if (rows.isEmpty()) 0 else initialSelection.coerceIn(0, rows.lastIndex)
         onSelectCallback = onSelect
         onSecondaryCallback = onSecondary
 
         rebuild()
         visibility = View.VISIBLE
+        bringToFront()
     }
 
     fun updateRows(rows: List<RowItem>, keepSelection: Boolean = true) {
@@ -121,6 +113,7 @@ class ListOverlayView @JvmOverloads constructor(
         if (digit in 1..9 && digit <= items.size) {
             selectedIndex = digit - 1
             updateSelectionVisuals()
+            onSelectionChanged?.invoke()
             onSelectCallback?.invoke(items[selectedIndex], selectedIndex)
             return true
         }
@@ -129,6 +122,7 @@ class ListOverlayView @JvmOverloads constructor(
                 if (items.isNotEmpty()) {
                     selectedIndex = (selectedIndex - 1 + items.size) % items.size
                     updateSelectionVisuals()
+                    onSelectionChanged?.invoke()
                 }
                 true
             }
@@ -136,6 +130,7 @@ class ListOverlayView @JvmOverloads constructor(
                 if (items.isNotEmpty()) {
                     selectedIndex = (selectedIndex + 1) % items.size
                     updateSelectionVisuals()
+                    onSelectionChanged?.invoke()
                 }
                 true
             }
@@ -144,11 +139,8 @@ class ListOverlayView @JvmOverloads constructor(
                 true
             }
             LogicalKey.LEFT_SOFTKEY -> {
-                if (onSecondaryCallback != null) {
-                    onSecondaryCallback?.invoke(items.getOrNull(selectedIndex), selectedIndex)
-                } else {
-                    items.getOrNull(selectedIndex)?.let { onSelectCallback?.invoke(it, selectedIndex) }
-                }
+                // Only invoke secondary action when explicitly bound; prevents accidental confirms
+                onSecondaryCallback?.invoke(items.getOrNull(selectedIndex), selectedIndex)
                 true
             }
             LogicalKey.RIGHT_SOFTKEY -> {
@@ -184,10 +176,12 @@ class ListOverlayView @JvmOverloads constructor(
         items.forEachIndexed { idx, item ->
             val row = LinearLayout(context)
             row.orientation = VERTICAL
-            row.setPadding(dp(4), dp(2), dp(4), dp(2))
+            val padV = if (item.subtitle.isEmpty()) dp(4) else dp(2)
+            row.setPadding(dp(4), padV, dp(4), padV)
             row.setOnClickListener {
                 selectedIndex = idx
                 updateSelectionVisuals()
+                onSelectionChanged?.invoke()
                 onSelectCallback?.invoke(item, idx)
             }
             row.isFocusable = false
@@ -199,21 +193,24 @@ class ListOverlayView @JvmOverloads constructor(
 
             val num = TextView(context)
             num.text = if (idx < 9) "${idx + 1}." else "•"
-            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             num.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            num.includeFontPadding = false
             num.setPadding(0, 0, dp(3), 0)
 
             val title = TextView(context)
             title.text = item.title
             UiTypography.applyCompactHeadingWeight(title, item.title)
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            title.includeFontPadding = false
             title.isSingleLine = true
             title.ellipsize = TextUtils.TruncateAt.END
 
             val valueRight = TextView(context)
             valueRight.text = item.valueRight
-            valueRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            valueRight.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             valueRight.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            valueRight.includeFontPadding = false
             valueRight.setPadding(dp(4), 0, 0, 0)
 
             topLine.addView(num, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -226,10 +223,11 @@ class ListOverlayView @JvmOverloads constructor(
             if (item.subtitle.isNotEmpty()) {
                 val sub = TextView(context)
                 sub.text = item.subtitle
-                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+                sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                sub.includeFontPadding = false
                 sub.isSingleLine = true
                 sub.ellipsize = TextUtils.TruncateAt.END
-                sub.setPadding(dp(12), 0, 0, 0)
+                sub.setPadding(dp(14), dp(1), 0, 0)
                 row.addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             }
 

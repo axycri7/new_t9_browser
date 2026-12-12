@@ -66,12 +66,18 @@ class PointerOverlayView @JvmOverloads constructor(
     }
     private val cursorStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.5f)
+        strokeWidth = dp(1.8f)
+        strokeJoin = Paint.Join.ROUND
         color = Color.BLACK
     }
     private val snapFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = ContextCompat.getColor(context, R.color.focus_fill)
+    }
+    private val snapOuterStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.4f)
+        color = Color.parseColor("#CC000000")
     }
     private val snapStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -323,12 +329,13 @@ class PointerOverlayView @JvmOverloads constructor(
 
         snapRect?.let { rect ->
             canvas.drawRoundRect(rect, dp(2f), dp(2f), snapFillPaint)
+            canvas.drawRoundRect(rect, dp(2f), dp(2f), snapOuterStrokePaint)
             canvas.drawRoundRect(rect, dp(2f), dp(2f), snapStrokePaint)
         }
 
         val x = pointerX
         val y = pointerY
-        val s = dp(11f)
+        val s = dp(12.5f)
 
         cursorPath.reset()
         cursorPath.moveTo(x, y)
@@ -340,11 +347,8 @@ class PointerOverlayView @JvmOverloads constructor(
         cursorPath.lineTo(x + s * 0.85f, y + s * 0.64f)
         cursorPath.close()
 
-        cursorFillPaint.color = if (snapRect != null) {
-            ContextCompat.getColor(context, R.color.focus_highlight)
-        } else {
-            Color.WHITE
-        }
+        // Always solid white fill + bold black outline for maximum contrast on any background
+        cursorFillPaint.color = Color.WHITE
         canvas.drawPath(cursorPath, cursorFillPaint)
         canvas.drawPath(cursorPath, cursorStrokePaint)
     }

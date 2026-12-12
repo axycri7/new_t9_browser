@@ -47,12 +47,13 @@ class UrlInputOverlay @JvmOverloads constructor(
         visibility = View.GONE
         isClickable = true
         isFocusable = false
-        setPadding(dp(4), dp(4), dp(4), dp(4))
+        setPadding(dp(3), dp(2), dp(3), dp(2))
 
         header.text = "GO TO ADDRESS / SEARCH"
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         header.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        header.setPadding(dp(2), 0, dp(2), dp(3))
+        header.includeFontPadding = false
+        header.setPadding(dp(2), 0, dp(2), dp(2))
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         editText.id = View.generateViewId()
@@ -64,10 +65,10 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.isFocusable = false
         editText.isFocusableInTouchMode = false
         editText.hint = context.getString(R.string.url_hint)
-        editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         editText.isSingleLine = true
         editText.imeOptions = EditorInfo.IME_ACTION_GO
-        editText.setPadding(dp(4), dp(4), dp(4), dp(4))
+        editText.setPadding(dp(4), dp(3), dp(4), dp(3))
         editText.setOnEditorActionListener { _, _, _ ->
             if (isShowing()) submitCurrent()
             true
@@ -188,9 +189,19 @@ class UrlInputOverlay @JvmOverloads constructor(
                 // Consume at end boundary so FocusFinder cannot leave EditText
                 len == 0 || sel >= len
             }
-            LogicalKey.CENTER, LogicalKey.LEFT_SOFTKEY -> {
+            LogicalKey.LEFT_SOFTKEY -> {
                 submitCurrent()
                 true
+            }
+            LogicalKey.CENTER -> {
+                // Only hijack Center when user highlighted a suggestion; otherwise pass through to IME
+                // so T9 keyboards (e.g. Traditional T9) can confirm candidate words cleanly.
+                if (selectedSuggestion in suggestions.indices) {
+                    submitCurrent()
+                    true
+                } else {
+                    false
+                }
             }
             LogicalKey.RIGHT_SOFTKEY -> {
                 hide()
@@ -227,14 +238,17 @@ class UrlInputOverlay @JvmOverloads constructor(
 
             val t = TextView(context)
             t.text = title
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            UiTypography.applyCompactHeadingWeight(t, title)
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            t.includeFontPadding = false
             t.setTextColor(if (selected) Color.WHITE else fg)
             t.isSingleLine = true
             t.ellipsize = TextUtils.TruncateAt.END
 
             val u = TextView(context)
             u.text = url
-            u.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f)
+            u.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            u.includeFontPadding = false
             u.setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
             u.isSingleLine = true
             u.ellipsize = TextUtils.TruncateAt.END

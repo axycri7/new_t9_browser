@@ -2,23 +2,28 @@ package com.t9mini.browser.ui
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
 import com.t9mini.browser.input.KeyMapConfig
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
+import com.t9mini.browser.input.SameKeyGuard
 
 /**
- * Classic Opera Mini 8 bottom-left compact popup menu.
- * Supports D-pad up/down + center AND instant 1-9 numeric selection.
+ * Classic Opera Mini 8 bottom-left compact popup menu with vector icons, larger 13sp text,
+ * and anti-mispress key guards (Left Softkey closes safely instead of confirming item #1).
  */
 class OperaMenuOverlay @JvmOverloads constructor(
     context: Context,
@@ -28,11 +33,14 @@ class OperaMenuOverlay @JvmOverloads constructor(
     data class MenuItem(
         val id: String,
         val label: String,
-        val shortcutHint: String = ""
+        val shortcutHint: String = "",
+        @DrawableRes val iconRes: Int = 0
     )
 
     private val panel = LinearLayout(context)
     private val rowViews = ArrayList<LinearLayout>()
+    private val sameKeyGuard = SameKeyGuard(windowMs = 240L)
+
     private var items: List<MenuItem> = emptyList()
     private var selectedIndex: Int = 0
     private var nightMode: Boolean = false
@@ -48,24 +56,27 @@ class OperaMenuOverlay @JvmOverloads constructor(
         isFocusableInTouchMode = false
 
         panel.orientation = LinearLayout.VERTICAL
-        panel.setPadding(dp(2), dp(2), dp(2), dp(2))
+        panel.setPadding(dp(1), dp(1), dp(1), dp(1))
 
-        val lp = LayoutParams(dp(168), LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
+        val lp = LayoutParams(dp(194), LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
         lp.leftMargin = dp(2)
         lp.bottomMargin = dp(2)
         addView(panel, lp)
     }
 
-    fun show(menuItems: List<MenuItem>, night: Boolean) {
+    fun show(menuItems: List<MenuItem>, night: Boolean, triggerKey: LogicalKey? = null) {
         items = menuItems
         selectedIndex = 0
         nightMode = night
+        sameKeyGuard.arm(triggerKey)
         rebuildRows()
         visibility = View.VISIBLE
+        bringToFront()
     }
 
     fun hide() {
         if (visibility == View.VISIBLE) {
+            sameKeyGuard.clear()
             visibility = View.GONE
             onDismiss?.invoke()
         }
@@ -75,8 +86,11 @@ class OperaMenuOverlay @JvmOverloads constructor(
 
     fun handleKeyDown(key: LogicalKey): Boolean {
         if (!isShowing()) return false
+        if (sameKeyGuard.shouldIgnore(key)) {
+            return true
+        }
         val digit = KeyMapConfig.digitValue(key)
-        if (digit in 1..items.size) {
+        if (digit in 1..9 && digit <= items.size) {
             val chosen = items[digit - 1]
             hide()
             onSelect?.invoke(chosen)
@@ -97,14 +111,15 @@ class OperaMenuOverlay @JvmOverloads constructor(
                 }
                 true
             }
-            LogicalKey.CENTER, LogicalKey.LEFT_SOFTKEY -> {
+            LogicalKey.CENTER -> {
                 items.getOrNull(selectedIndex)?.let { chosen ->
                     hide()
                     onSelect?.invoke(chosen)
                 }
                 true
             }
-            LogicalKey.RIGHT_SOFTKEY -> {
+            // Anti-mispress: Left Softkey never confirms item #1; safely dismisses menu instead
+            LogicalKey.LEFT_SOFTKEY, LogicalKey.RIGHT_SOFTKEY -> {
                 hide()
                 true
             }
@@ -123,7 +138,8 @@ class OperaMenuOverlay @JvmOverloads constructor(
             setStroke(dp(1), border)
         }
 
-        val rowHeight = dp(22)
+        val rowHeight = dp(25)
+        val iconSize = dp(13)
         items.forEachIndexed { idx, item ->
             val row = LinearLayout(context)
             row.orientation = LinearLayout.HORIZONTAL
@@ -137,25 +153,44 @@ class OperaMenuOverlay @JvmOverloads constructor(
             row.isFocusableInTouchMode = false
 
             val num = TextView(context)
-            num.text = if (idx < 9) "${idx + 1}." else "•"
-            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            num.text = if (idx < 9) "${idx + 1}" else "•"
+            num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             num.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-            num.setPadding(0, 0, dp(4), 0)
+            num.includeFontPadding = false
+            num.minWidth = dp(11)
+            num.setPadding(0, 0, dp(3), 0)
+
+            val icon = ImageView(context)
+            icon.scaleType = ImageView.ScaleType.FIT_CENTER
+            if (item.iconRes != 0) {
+                icon.setImageResource(item.iconRes)
+                icon.visibility = View.VISIBLE
+            } else {
+                icon.visibility = View.GONE
+            }
 
             val label = TextView(context)
             label.text = item.label
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            UiTypography.applyCompactHeadingWeight(label, item.label)
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            label.includeFontPadding = false
             label.isSingleLine = true
+            label.ellipsize = TextUtils.TruncateAt.END
 
             val hint = TextView(context)
             hint.text = item.shortcutHint
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             hint.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
+            hint.includeFontPadding = false
+            hint.setPadding(dp(4), 0, 0, 0)
 
             row.addView(num, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ))
+            row.addView(icon, LinearLayout.LayoutParams(iconSize, iconSize).apply {
+                rightMargin = dp(4)
+            })
             row.addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(hint, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -178,8 +213,12 @@ class OperaMenuOverlay @JvmOverloads constructor(
             val selected = idx == selectedIndex
             row.setBackgroundColor(if (selected) selBg else Color.TRANSPARENT)
             (row.getChildAt(0) as TextView).setTextColor(if (selected) accent else subFg)
-            (row.getChildAt(1) as TextView).setTextColor(if (selected) Color.WHITE else normalFg)
-            (row.getChildAt(2) as TextView).setTextColor(if (selected) Color.parseColor("#DCE7F8") else subFg)
+            (row.getChildAt(1) as ImageView).setColorFilter(
+                if (selected) Color.WHITE else subFg,
+                PorterDuff.Mode.SRC_IN
+            )
+            (row.getChildAt(2) as TextView).setTextColor(if (selected) Color.WHITE else normalFg)
+            (row.getChildAt(3) as TextView).setTextColor(if (selected) Color.parseColor("#DCE7F8") else subFg)
         }
     }
 

@@ -8,6 +8,7 @@ import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -17,18 +18,15 @@ import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
 /**
- * Opera Mini 8 style 3x3 Speed Dial grid built for 225x352dp viewport.
- * Supports D-pad grid navigation and instant 1-9 keypad launch.
+ * Opera Mini 8 style 3x3 Speed Dial grid maximizing vertical space and font legibility on sw225dp.
+ * Removes redundant top/bottom hint banners (already in AddressBar & long-press '#' sheet).
  */
 class SpeedDialView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : LinearLayout(context, attrs) {
 
-    private val headerBar = TextView(context)
     private val gridContainer = LinearLayout(context)
-    private val hintFooter = TextView(context)
-
     private val tiles = ArrayList<TileHolder>(9)
     private var itemsBySlot: Map<Int, SpeedDialItem> = emptyMap()
     private var selectedSlot: Int = 1
@@ -40,6 +38,7 @@ class SpeedDialView @JvmOverloads constructor(
     private data class TileHolder(
         val slot: Int,
         val container: FrameLayout,
+        val accentStrip: View,
         val badge: TextView,
         val label: TextView,
         val sub: TextView
@@ -47,13 +46,7 @@ class SpeedDialView @JvmOverloads constructor(
 
     init {
         orientation = VERTICAL
-        setPadding(dp(4), dp(3), dp(4), dp(3))
-
-        headerBar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-        headerBar.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        headerBar.text = "SPEED DIAL  [1-9: Open | #1: URL]"
-        headerBar.setPadding(dp(2), 0, dp(2), dp(3))
-        addView(headerBar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        setPadding(dp(3), dp(3), dp(3), dp(3))
 
         gridContainer.orientation = VERTICAL
         addView(gridContainer, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -62,7 +55,7 @@ class SpeedDialView @JvmOverloads constructor(
             val row = LinearLayout(context)
             row.orientation = HORIZONTAL
             val rowLp = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
-            if (rowIdx > 0) rowLp.topMargin = dp(3)
+            if (rowIdx > 0) rowLp.topMargin = dp(2)
             gridContainer.addView(row, rowLp)
 
             for (colIdx in 0 until 3) {
@@ -70,16 +63,10 @@ class SpeedDialView @JvmOverloads constructor(
                 val holder = createTile(slot)
                 tiles.add(holder)
                 val tileLp = LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
-                if (colIdx > 0) tileLp.leftMargin = dp(3)
+                if (colIdx > 0) tileLp.leftMargin = dp(2)
                 row.addView(holder.container, tileLp)
             }
         }
-
-        hintFooter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-        hintFooter.gravity = Gravity.CENTER_HORIZONTAL
-        hintFooter.setPadding(0, dp(3), 0, 0)
-        hintFooter.text = "#1 URL  #2 Marks  #5 Hist  #7 Set  *# Tabs"
-        addView(hintFooter, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         applyTheme(false)
         renderTiles()
@@ -87,7 +74,7 @@ class SpeedDialView @JvmOverloads constructor(
 
     private fun createTile(slot: Int): TileHolder {
         val box = FrameLayout(context)
-        box.setPadding(dp(3), dp(2), dp(3), dp(2))
+        box.setPadding(dp(2), dp(2), dp(2), dp(2))
         box.setOnClickListener {
             selectedSlot = slot
             renderTiles()
@@ -102,11 +89,19 @@ class SpeedDialView @JvmOverloads constructor(
         box.isFocusable = false
         box.isFocusableInTouchMode = false
 
+        val accentStrip = View(context)
+        box.addView(accentStrip, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            dp(3),
+            Gravity.TOP
+        ))
+
         val badge = TextView(context)
         badge.text = slot.toString()
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
         badge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
-        badge.setPadding(dp(2), 0, dp(2), 0)
+        badge.includeFontPadding = false
+        badge.setPadding(dp(2), dp(4), dp(2), 0)
         box.addView(badge, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -116,20 +111,22 @@ class SpeedDialView @JvmOverloads constructor(
         val centerStack = LinearLayout(context)
         centerStack.orientation = VERTICAL
         centerStack.gravity = Gravity.CENTER
-        centerStack.setPadding(dp(1), dp(8), dp(1), dp(1))
+        centerStack.setPadding(dp(1), dp(10), dp(1), dp(1))
 
         val label = TextView(context)
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        label.includeFontPadding = false
         label.gravity = Gravity.CENTER
         label.maxLines = 2
         label.ellipsize = TextUtils.TruncateAt.END
 
         val sub = TextView(context)
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+        sub.includeFontPadding = false
         sub.gravity = Gravity.CENTER
         sub.isSingleLine = true
         sub.ellipsize = TextUtils.TruncateAt.END
+        sub.setPadding(0, dp(2), 0, 0)
 
         centerStack.addView(label, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         centerStack.addView(sub, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -139,7 +136,7 @@ class SpeedDialView @JvmOverloads constructor(
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        return TileHolder(slot, box, badge, label, sub)
+        return TileHolder(slot, box, accentStrip, badge, label, sub)
     }
 
     fun setItems(items: List<SpeedDialItem>) {
@@ -154,12 +151,7 @@ class SpeedDialView @JvmOverloads constructor(
     fun applyTheme(night: Boolean) {
         nightMode = night
         val bg = ContextCompat.getColor(context, if (night) R.color.content_bg_night else R.color.content_bg_light)
-        val text = ContextCompat.getColor(context, if (night) R.color.tile_text_night else R.color.tile_text_light)
-        val sub = ContextCompat.getColor(context, R.color.chrome_subtext_light)
-
         setBackgroundColor(bg)
-        headerBar.setTextColor(text)
-        hintFooter.setTextColor(if (night) sub else Color.parseColor("#4F5A69"))
         renderTiles()
     }
 
@@ -231,12 +223,15 @@ class SpeedDialView @JvmOverloads constructor(
 
             holder.badge.setTextColor(if (isSelected) focusBorder else subColor)
             if (item != null && item.url.isNotBlank()) {
+                holder.accentStrip.visibility = View.VISIBLE
+                holder.accentStrip.setBackgroundColor(accentForHost(item.url))
                 holder.label.text = item.title
                 UiTypography.applyCompactHeadingWeight(holder.label, item.title)
                 holder.sub.text = com.t9mini.browser.util.UrlNormalizer.displayHost(item.url)
                 holder.label.setTextColor(if (isSelected) Color.WHITE else tileText)
                 holder.sub.setTextColor(if (isSelected) Color.parseColor("#D8E6FA") else subColor)
             } else {
+                holder.accentStrip.visibility = View.INVISIBLE
                 holder.label.text = "+"
                 holder.sub.text = "Empty"
                 holder.label.setTextColor(if (isSelected) Color.WHITE else subColor)
@@ -245,6 +240,22 @@ class SpeedDialView @JvmOverloads constructor(
         }
     }
 
+    private fun accentForHost(url: String): Int {
+        val idx = (url.hashCode() and 0x7FFFFFFF) % TILE_ACCENTS.size
+        return TILE_ACCENTS[idx]
+    }
+
     private fun dp(value: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    companion object {
+        private val TILE_ACCENTS = intArrayOf(
+            Color.parseColor("#DE5833"), // DDG / HN orange
+            Color.parseColor("#3366CC"), // Wikipedia blue
+            Color.parseColor("#2E8B57"), // Forest green
+            Color.parseColor("#C62828"), // Opera red
+            Color.parseColor("#6A4C93"), // Plum
+            Color.parseColor("#00838F")  // Teal
+        )
+    }
 }

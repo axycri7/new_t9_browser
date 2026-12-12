@@ -8,7 +8,7 @@
     if (document.getElementById('__t9_nav_style')) return;
     var st = document.createElement('style');
     st.id = '__t9_nav_style';
-    st.textContent = '.__t9_focused { outline: 2px solid #FF6A00 !important; outline-offset: 1px !important; background-color: rgba(255, 106, 0, 0.16) !important; }';
+    st.textContent = '.__t9_focused { outline: 2px solid #FF6A00 !important; outline-offset: 1px !important; box-shadow: 0 0 0 1px #FFFFFF, 0 0 0 3px #FF6A00 !important; background-color: rgba(255, 106, 0, 0.16) !important; }';
     (document.head || document.documentElement).appendChild(st);
   }
 
