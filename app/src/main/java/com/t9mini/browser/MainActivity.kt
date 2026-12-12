@@ -1,6 +1,7 @@
 package com.t9mini.browser
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
@@ -8,6 +9,10 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.t9mini.browser.data.BrowserDatabaseHelper
 import com.t9mini.browser.data.BrowserPrefs
 import com.t9mini.browser.data.NavMode
@@ -65,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         chordController = ShortcutChordController()
 
         buildViewHierarchy()
+        setupSystemBarAdaptation()
         initControllers()
         applyGlobalThemeAndSettings()
 
@@ -79,6 +85,13 @@ class MainActivity : AppCompatActivity() {
         if (!url.isNullOrBlank()) {
             tabManager.createTab(url)
             syncActiveTabUi()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::prefs.isInitialized) {
+            applySystemBarMode()
         }
     }
 
@@ -141,6 +154,45 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(softkeyBar)
 
         setContentView(rootLayout)
+    }
+
+    private fun setupSystemBarAdaptation() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, insets ->
+            val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
+            val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+
+            val bottomInset = if (prefs.hideSystemNavBar) {
+                ime.bottom
+            } else {
+                maxOf(navBars.bottom, ime.bottom)
+            }
+            view.setPadding(
+                maxOf(statusBars.left, navBars.left),
+                statusBars.top,
+                maxOf(statusBars.right, navBars.right),
+                bottomInset
+            )
+            insets
+        }
+        applySystemBarMode()
+    }
+
+    private fun applySystemBarMode() {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (prefs.hideSystemNavBar) {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        }
+        ViewCompat.requestApplyInsets(rootLayout)
     }
 
     private fun initControllers() {
@@ -569,7 +621,8 @@ class MainActivity : AppCompatActivity() {
             ListOverlayView.RowItem("zoom", "Text Size", "Page font scaling", "${prefs.textZoom}%"),
             ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
             ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
-            ListOverlayView.RowItem("scroll28", "2/8 Page Scroll", "Fast page up/down keys", if (prefs.pageScrollKeys) "ON" else "OFF")
+            ListOverlayView.RowItem("scroll28", "2/8 Page Scroll", "Fast page up/down keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
+            ListOverlayView.RowItem("sysnav", "Hide Sys NavBar", "Reclaim bottom bar (Sonim)", if (prefs.hideSystemNavBar) "ON" else "OFF")
         )
 
         listOverlay.show(
@@ -597,6 +650,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     "img" -> prefs.blockImages = !prefs.blockImages
                     "scroll28" -> prefs.pageScrollKeys = !prefs.pageScrollKeys
+                    "sysnav" -> {
+                        prefs.hideSystemNavBar = !prefs.hideSystemNavBar
+                        applySystemBarMode()
+                    }
                 }
                 applyGlobalThemeAndSettings()
                 listOverlay.updateRows(buildRows(), keepSelection = true)

@@ -1,6 +1,7 @@
 package com.t9mini.browser.data
 
 import android.content.Context
+import com.t9mini.browser.util.DeviceProfile
 
 class BrowserPrefs(context: Context) {
 
@@ -30,6 +31,10 @@ class BrowserPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_PAGE_SCROLL_KEYS, true)
         set(value) = prefs.edit().putBoolean(KEY_PAGE_SCROLL_KEYS, value).apply()
 
+    var hideSystemNavBar: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_SYS_NAV, DeviceProfile.isSonimDevice())
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_SYS_NAV, value).apply()
+
     companion object {
         private const val KEY_NAV_MODE = "nav_mode"
         private const val KEY_NIGHT_MODE = "night_mode"
@@ -37,5 +42,6 @@ class BrowserPrefs(context: Context) {
         private const val KEY_UA_MODE = "ua_mode"
         private const val KEY_BLOCK_IMAGES = "block_images"
         private const val KEY_PAGE_SCROLL_KEYS = "page_scroll_keys"
+        private const val KEY_HIDE_SYS_NAV = "hide_sys_nav"
     }
 }
