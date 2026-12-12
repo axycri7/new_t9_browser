@@ -49,6 +49,7 @@ class T9WebView @JvmOverloads constructor(
     private var singleColumnEnabled: Boolean = true
     private var activeZoomMode: ZoomMode = ZoomMode.TEXT
     private var activeZoomPercent: Int = 100
+    private var clearHistoryOnNextPage: Boolean = false
 
     /** Live WebView physical-px / CSS-px scale tracked natively via WebViewClient.onScaleChanged. */
     var currentWebScale: Float = resources.displayMetrics.density.coerceAtLeast(1f)
@@ -111,6 +112,7 @@ class T9WebView @JvmOverloads constructor(
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 isEditingText = false
+                if (url == "about:blank") return
                 val density = resources.displayMetrics.density.coerceAtLeast(1f)
                 val initial = if (activeZoomMode == ZoomMode.PAGE) {
                     (activeZoomPercent / 100f) * density
@@ -125,12 +127,25 @@ class T9WebView @JvmOverloads constructor(
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                if (url == "about:blank") return
+                if (clearHistoryOnNextPage) {
+                    clearHistoryOnNextPage = false
+                    view.clearHistory()
+                }
                 injectNavEngine()
                 applyNightModeJs(nightModeEnabled)
                 applySingleColumnJs(singleColumnEnabled)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                if (url == "about:blank") {
+                    view.clearHistory()
+                    return
+                }
+                if (clearHistoryOnNextPage) {
+                    clearHistoryOnNextPage = false
+                    view.clearHistory()
+                }
                 injectNavEngine()
                 applyNightModeJs(nightModeEnabled)
                 applySingleColumnJs(singleColumnEnabled)
@@ -145,6 +160,7 @@ class T9WebView @JvmOverloads constructor(
             }
 
             override fun onReceivedTitle(view: WebView, title: String?) {
+                if (view.url == "about:blank") return
                 listener?.onTitleChanged(title.orEmpty())
             }
 
@@ -250,6 +266,18 @@ class T9WebView @JvmOverloads constructor(
     fun applySingleColumnJs(enabled: Boolean) {
         singleColumnEnabled = enabled
         evaluateJavascript("if (window.__t9Nav) window.__t9Nav.setSingleColumn($enabled);", null)
+    }
+
+    /**
+     * Clears the rendered webpage and back-forward stack when returning to Speed Dial,
+     * so opening another site starts clean without flashing or navigating back into the old site.
+     */
+    fun resetForSpeedDial() {
+        stopLoading()
+        isEditingText = false
+        clearHistoryOnNextPage = true
+        clearHistory()
+        loadUrl("about:blank")
     }
 
     fun clearFocusRing() {

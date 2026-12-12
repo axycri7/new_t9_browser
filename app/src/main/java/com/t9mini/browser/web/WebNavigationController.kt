@@ -141,9 +141,10 @@ class WebNavigationController(
             return true
         }
         if (action == KeyEvent.ACTION_UP) {
+            val wasPressed = centerPressed
             val firedLong = centerLongPressFired
             cancelCenterPress()
-            if (!firedLong) {
+            if (wasPressed && !firedLong) {
                 if (navMode == NavMode.POINTER) {
                     pointerOverlay.stopAllMotion()
                     pointerOverlay.clickCurrentPosition()

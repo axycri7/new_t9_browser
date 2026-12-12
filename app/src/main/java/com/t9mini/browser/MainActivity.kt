@@ -397,8 +397,9 @@ class MainActivity : AppCompatActivity() {
     private fun createWebViewListener(wv: T9WebView): T9WebView.Listener {
         return object : T9WebView.Listener {
             override fun onPageStarted(url: String) {
+                if (url == "about:blank") return
                 val tab = tabForWebView(wv) ?: return
-                tab.isSpeedDial = false
+                if (tab.isSpeedDial) return
                 tab.isLoading = true
                 tab.url = url
                 tab.progress = 10
@@ -409,7 +410,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(url: String, title: String) {
+                if (url == "about:blank") return
                 val tab = tabForWebView(wv) ?: return
+                if (tab.isSpeedDial) return
                 tab.isLoading = false
                 tab.url = url
                 if (title.isNotBlank()) tab.title = title
@@ -424,12 +427,14 @@ class MainActivity : AppCompatActivity() {
 
             override fun onProgressChanged(progress: Int) {
                 val tab = tabForWebView(wv) ?: return
+                if (tab.isSpeedDial) return
                 tab.progress = progress
                 if (tab == activeTab()) addressBar.setProgress(progress)
             }
 
             override fun onTitleChanged(title: String) {
                 val tab = tabForWebView(wv) ?: return
+                if (tab.isSpeedDial) return
                 if (title.isNotBlank()) tab.title = title
                 if (tab == activeTab()) syncAddressBar(tab)
             }
@@ -1291,20 +1296,24 @@ class MainActivity : AppCompatActivity() {
             return
         }
         tab.isSpeedDial = false
+        tab.isLoading = true
         tab.url = url
         tab.title = UrlNormalizer.displayHost(url)
-        tab.webView.loadUrl(url)
+        tab.progress = 10
+        // Attach WebView to window BEFORE loadUrl so Chromium never drops or stalls navigation
         syncActiveTabUi()
+        tab.webView.stopLoading()
+        tab.webView.loadUrl(url)
     }
 
     private fun goSpeedDialInActiveTab() {
         val tab = activeTab() ?: return
-        tab.webView.stopLoading()
         tab.isSpeedDial = true
         tab.isLoading = false
         tab.url = UrlNormalizer.SPEED_DIAL_URL
         tab.title = "Speed Dial"
         tab.progress = 0
+        tab.webView.resetForSpeedDial()
         syncActiveTabUi()
     }
 
