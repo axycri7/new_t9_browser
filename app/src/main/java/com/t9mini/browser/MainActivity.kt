@@ -1,5 +1,6 @@
 package com.t9mini.browser
 
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -824,6 +825,7 @@ class MainActivity : AppCompatActivity() {
             items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1", R.drawable.ic_add))
         }
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
+        items.add(OperaMenuOverlay.MenuItem("exit", "Exit", "", R.drawable.ic_exit))
 
         menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.LEFT_SOFTKEY)
         updateTopBarVisibility()
@@ -885,6 +887,7 @@ class MainActivity : AppCompatActivity() {
             "nav_mode" -> toggleNavMode()
             "night" -> toggleNightMode()
             "settings" -> openSettings()
+            "exit" -> confirmExit()
             "ctx_open_new" -> {
                 if (target?.hasLink == true) {
                     tabManager.createTab(target.href)
@@ -1488,5 +1491,23 @@ class MainActivity : AppCompatActivity() {
     private fun toast(msg: String) {
         activeToast?.cancel()
         activeToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    /**
+     * Uses platform [AlertDialog] with DeviceDefault alert theme so OEM frameworks (e.g. Sonim /
+     * Keitai) automatically bind Yes/Cancel buttons to their native bottom softkey navigation bar.
+     */
+    private fun confirmExit() {
+        val themeRes = if (prefs.nightMode) {
+            android.R.style.Theme_DeviceDefault_Dialog_Alert
+        } else {
+            android.R.style.Theme_DeviceDefault_Light_Dialog_Alert
+        }
+        AlertDialog.Builder(this, themeRes)
+            .setTitle("Exit T9Mini")
+            .setMessage("Close browser and all open tabs?")
+            .setPositiveButton("Yes") { _, _ -> finish() }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 }
