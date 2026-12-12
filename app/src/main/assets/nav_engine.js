@@ -78,17 +78,111 @@
     return txt.length > 64 ? txt.substring(0, 64) : txt;
   }
 
-  function serializeTarget(el, overrideCx, overrideCy) {
+  function getElementRects(el) {
+    var raw = [];
+    if (el && el.getClientRects) {
+      var list = el.getClientRects();
+      for (var i = 0; i < list.length; i++) {
+        var r = list[i];
+        if (r.width > 2 && r.height > 2) {
+          raw.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+        }
+      }
+    }
+    if (raw.length === 0) {
+      var b = el.getBoundingClientRect();
+      if (b.width > 2 && b.height > 2) {
+        return [{ left: b.left, top: b.top, right: b.right, bottom: b.bottom }];
+      }
+      return [];
+    }
+    if (raw.length === 1) return raw;
+
+    // Sort top-to-bottom, left-to-right and merge same-line adjacent/overlapping spans
+    raw.sort(function(a, b) {
+      return Math.abs(a.top - b.top) <= 4 ? (a.left - b.left) : (a.top - b.top);
+    });
+    var merged = [raw[0]];
+    for (var j = 1; j < raw.length; j++) {
+      var prev = merged[merged.length - 1];
+      var cur = raw[j];
+      var sameLine = Math.abs(cur.top - prev.top) <= 5 && Math.abs(cur.bottom - prev.bottom) <= 5;
+      if (sameLine && cur.left <= prev.right + 4) {
+        if (cur.right > prev.right) prev.right = cur.right;
+        if (cur.top < prev.top) prev.top = cur.top;
+        if (cur.bottom > prev.bottom) prev.bottom = cur.bottom;
+      } else {
+        merged.push(cur);
+      }
+    }
+    return merged.length > 8 ? merged.slice(0, 8) : merged;
+  }
+
+  function pickBestRect(rects, refLayoutX, refLayoutY) {
+    if (!rects || rects.length === 0) return null;
+    if (rects.length === 1) return rects[0];
+    if (typeof refLayoutX === 'number' && typeof refLayoutY === 'number') {
+      var best = rects[0];
+      var bestDist = 1e12;
+      for (var i = 0; i < rects.length; i++) {
+        var r = rects[i];
+        var nx = Math.max(r.left, Math.min(refLayoutX, r.right));
+        var ny = Math.max(r.top, Math.min(refLayoutY, r.bottom));
+        var dx = refLayoutX - nx;
+        var dy = refLayoutY - ny;
+        var d = dx * dx + dy * dy;
+        if (d < bestDist) {
+          bestDist = d;
+          best = r;
+        }
+      }
+      return best;
+    }
+    var largest = rects[0];
+    var maxArea = 0;
+    for (var k = 0; k < rects.length; k++) {
+      var rk = rects[k];
+      var area = (rk.right - rk.left) * (rk.bottom - rk.top);
+      if (area > maxArea) {
+        maxArea = area;
+        largest = rk;
+      }
+    }
+    return largest;
+  }
+
+  function serializeTarget(el, overrideCx, overrideCy, refCssX, refCssY) {
     if (!el) return JSON.stringify({ found: false, kind: 'none' });
-    var r = el.getBoundingClientRect();
     var ox = vvOffX();
     var oy = vvOffY();
-    var left = r.left - ox;
-    var top = r.top - oy;
-    var right = r.right - ox;
-    var bottom = r.bottom - oy;
-    var cx = (typeof overrideCx === 'number') ? overrideCx : (left + right) / 2;
-    var cy = (typeof overrideCy === 'number') ? overrideCy : (top + bottom) / 2;
+    var segs = getElementRects(el);
+    var b = el.getBoundingClientRect();
+    var left = b.left - ox;
+    var top = b.top - oy;
+    var right = b.right - ox;
+    var bottom = b.bottom - oy;
+
+    var rectsOut = [];
+    for (var i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      rectsOut.push([s.left - ox, s.top - oy, s.right - ox, s.bottom - oy]);
+    }
+    if (rectsOut.length === 0) {
+      rectsOut.push([left, top, right, bottom]);
+    }
+
+    var cx, cy;
+    if (typeof overrideCx === 'number' && typeof overrideCy === 'number') {
+      cx = overrideCx;
+      cy = overrideCy;
+    } else {
+      var refLX = (typeof refCssX === 'number') ? (refCssX + ox) : undefined;
+      var refLY = (typeof refCssY === 'number') ? (refCssY + oy) : undefined;
+      var chosen = pickBestRect(segs, refLX, refLY) || b;
+      cx = ((chosen.left + chosen.right) / 2) - ox;
+      cy = ((chosen.top + chosen.bottom) / 2) - oy;
+    }
+
     return JSON.stringify({
       found: true,
       kind: elementKind(el),
@@ -100,7 +194,8 @@
       right: right,
       bottom: bottom,
       cx: cx,
-      cy: cy
+      cy: cy,
+      rects: rectsOut
     });
   }
 
@@ -125,7 +220,8 @@
       var cur = direct;
       while (cur && cur !== document.body && cur !== document.documentElement) {
         if (cur.matches && cur.matches(SELECTOR) && isVisible(cur)) {
-          var dr = cur.getBoundingClientRect();
+          var segs = getElementRects(cur);
+          var dr = pickBestRect(segs, layoutX, layoutY) || cur.getBoundingClientRect();
           var cx = Math.max(dr.left - ox + 2, Math.min(dr.right - ox - 2, cssX));
           var cy = Math.max(dr.top - oy + 2, Math.min(dr.bottom - oy - 2, cssY));
           return serializeTarget(cur, cx, cy);
@@ -143,24 +239,27 @@
     var vw = vvWidth();
     var vh = vvHeight();
     for (var i = 0; i < els.length; i++) {
-      var rect = els[i].getBoundingClientRect();
-      var rl = rect.left - ox, rt = rect.top - oy, rr = rect.right - ox, rb = rect.bottom - oy;
-      if (rb < 0 || rt > vh || rr < 0 || rl > vw) {
-        continue;
-      }
-      var nx = Math.max(rl, Math.min(cssX, rr));
-      var ny = Math.max(rt, Math.min(cssY, rb));
-      var dx = cssX - nx;
-      var dy = cssY - ny;
-      var dist = Math.sqrt(dx * dx + dy * dy);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = els[i];
+      var segsI = getElementRects(els[i]);
+      for (var sIdx = 0; sIdx < segsI.length; sIdx++) {
+        var rect = segsI[sIdx];
+        var rl = rect.left - ox, rt = rect.top - oy, rr = rect.right - ox, rb = rect.bottom - oy;
+        if (rb < 0 || rt > vh || rr < 0 || rl > vw) {
+          continue;
+        }
+        var nx = Math.max(rl, Math.min(cssX, rr));
+        var ny = Math.max(rt, Math.min(cssY, rb));
+        var dx = cssX - nx;
+        var dy = cssY - ny;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = els[i];
+        }
       }
     }
 
     if (!best) return JSON.stringify({ found: false, kind: 'none' });
-    return serializeTarget(best);
+    return serializeTarget(best, undefined, undefined, cssX, cssY);
   }
 
   /**
@@ -190,7 +289,9 @@
     for (var i = 0; i < els.length; i++) {
       var cand = els[i];
       if (cand === currentEl) continue;
-      var r = cand.getBoundingClientRect();
+      var segsC = getElementRects(cand);
+      var r = pickBestRect(segsC, cssX + ox, cssY + oy);
+      if (!r) continue;
       var rl = r.left - ox, rt = r.top - oy, rr = r.right - ox, rb = r.bottom - oy;
       if (rb <= 2 || rt >= vh - 2 || rr <= 2 || rl >= vw - 2) continue;
 
@@ -227,7 +328,7 @@
     }
 
     if (!bestEl) return JSON.stringify({ found: false, kind: 'none' });
-    return serializeTarget(bestEl);
+    return serializeTarget(bestEl, undefined, undefined, cssX, cssY);
   }
 
   function clearFocusRing() {

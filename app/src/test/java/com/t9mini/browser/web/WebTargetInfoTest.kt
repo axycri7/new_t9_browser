@@ -36,5 +36,16 @@ class WebTargetInfoTest {
         assertNotNull(info)
         assertFalse(info!!.hasLink)
         assertFalse(info.hasImage)
+        assertEquals(1, info.rectsCss.size)
+    }
+
+    @Test
+    fun parsesMultiLineClientRectsForWrappedLinks() {
+        val raw = """{"found":true,"kind":"link","href":"https://en.wikipedia.org/wiki/Help","text":"anyone can edit","imgSrc":"","left":10,"top":50,"right":200,"bottom":90,"cx":45,"cy":80,"rects":[[140,50,200,68],[10,72,80,90]]}"""
+        val info = WebTargetInfo.parseFromJs(raw)
+        assertNotNull(info)
+        assertEquals(2, info!!.rectsCss.size)
+        assertEquals(CssRect(140f, 50f, 200f, 68f), info.rectsCss[0])
+        assertEquals(CssRect(10f, 72f, 80f, 90f), info.rectsCss[1])
     }
 }

@@ -41,7 +41,7 @@ class PointerOverlayView @JvmOverloads constructor(
     private var holdStartMs: Long = 0L
     private var lastFrameMs: Long = 0L
 
-    private var snapRect: RectF? = null
+    private var snapRects: List<RectF> = emptyList()
     private var snapTargetX: Float = -1f
     private var snapTargetY: Float = -1f
 
@@ -166,8 +166,8 @@ class PointerOverlayView @JvmOverloads constructor(
     fun clickCurrentPosition() {
         val wv = targetWebView ?: return
         ensureInitialized()
-        val clickX = if (snapRect != null && snapTargetX >= 0f) snapTargetX else pointerX
-        val clickY = if (snapRect != null && snapTargetY >= 0f) snapTargetY else pointerY
+        val clickX = if (snapRects.isNotEmpty() && snapTargetX >= 0f) snapTargetX else pointerX
+        val clickY = if (snapRects.isNotEmpty() && snapTargetY >= 0f) snapTargetY else pointerY
         wv.dispatchSyntheticTap(clickX, clickY, expectTextInput = (currentTarget?.kind == "input"))
     }
 
@@ -278,20 +278,25 @@ class PointerOverlayView @JvmOverloads constructor(
         }
     }
 
-    private fun applyTargetVisual(target: WebTargetInfo?, density: Float, movePointerToCenter: Boolean) {
+    private fun applyTargetVisual(target: WebTargetInfo?, scale: Float, movePointerToCenter: Boolean) {
         if (target == null) {
             clearSnap()
             return
         }
-        val left = target.leftCss * density
-        val top = target.topCss * density
-        val right = target.rightCss * density
-        val bottom = target.bottomCss * density
-        val cx = (target.cxCss * density).coerceIn(dp(4f), (width - dp(4f)).coerceAtLeast(dp(4f)))
-        val cy = (target.cyCss * density).coerceIn(dp(4f), (height - dp(4f)).coerceAtLeast(dp(4f)))
+        val padH = dp(1f)
+        val rects = target.rectsCss.map { r ->
+            RectF(
+                r.left * scale - padH,
+                r.top * scale,
+                r.right * scale + padH,
+                r.bottom * scale
+            )
+        }
+        val cx = (target.cxCss * scale).coerceIn(dp(4f), (width - dp(4f)).coerceAtLeast(dp(4f)))
+        val cy = (target.cyCss * scale).coerceIn(dp(4f), (height - dp(4f)).coerceAtLeast(dp(4f)))
 
         currentTarget = target
-        snapRect = RectF(left, top, right, bottom)
+        snapRects = rects
         snapTargetX = cx
         snapTargetY = cy
         if (movePointerToCenter) {
@@ -303,8 +308,8 @@ class PointerOverlayView @JvmOverloads constructor(
     }
 
     fun clearSnap() {
-        val changed = snapRect != null || currentTarget != null
-        snapRect = null
+        val changed = snapRects.isNotEmpty() || currentTarget != null
+        snapRects = emptyList()
         currentTarget = null
         snapTargetX = -1f
         snapTargetY = -1f
@@ -327,10 +332,15 @@ class PointerOverlayView @JvmOverloads constructor(
         if (visibility != VISIBLE) return
         ensureInitialized()
 
-        snapRect?.let { rect ->
-            canvas.drawRoundRect(rect, dp(2f), dp(2f), snapFillPaint)
-            canvas.drawRoundRect(rect, dp(2f), dp(2f), snapOuterStrokePaint)
-            canvas.drawRoundRect(rect, dp(2f), dp(2f), snapStrokePaint)
+        if (snapRects.isNotEmpty()) {
+            val radius = dp(2f)
+            for (rect in snapRects) {
+                canvas.drawRoundRect(rect, radius, radius, snapFillPaint)
+            }
+            for (rect in snapRects) {
+                canvas.drawRoundRect(rect, radius, radius, snapOuterStrokePaint)
+                canvas.drawRoundRect(rect, radius, radius, snapStrokePaint)
+            }
         }
 
         val x = pointerX
