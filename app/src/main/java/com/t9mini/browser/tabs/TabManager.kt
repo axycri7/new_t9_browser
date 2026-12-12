@@ -25,6 +25,7 @@ class TabManager(
     private val onCreateWebView: (Context) -> T9WebView
 ) {
     private val tabs = ArrayList<BrowserTab>()
+    private val mruIds = ArrayList<Int>()
     private var nextId = 1
     var activeIndex: Int = -1
         private set
@@ -35,9 +36,13 @@ class TabManager(
 
     fun activeTab(): BrowserTab? = tabs.getOrNull(activeIndex)
 
+    private fun recordMru(tabId: Int) {
+        mruIds.remove(tabId)
+        mruIds.add(tabId)
+    }
+
     fun createTab(initialUrl: String? = null): BrowserTab {
         if (tabs.size >= maxTabs) {
-            // Reuse oldest background tab if cap reached
             val victimIdx = if (activeIndex == 0) 1 else 0
             closeTab(victimIdx)
         }
@@ -47,6 +52,7 @@ class TabManager(
         val tab = BrowserTab(nextId++, wv)
         tabs.add(tab)
         activeIndex = tabs.lastIndex
+        recordMru(tab.id)
         wv.onResume()
 
         if (!initialUrl.isNullOrBlank() && initialUrl != UrlNormalizer.SPEED_DIAL_URL) {
@@ -83,13 +89,23 @@ class TabManager(
         activeTab()?.webView?.onPause()
         activeIndex = index
         val next = tabs[activeIndex]
+        recordMru(next.id)
         next.webView.onResume()
         return next
     }
 
+    fun switchRelative(delta: Int): BrowserTab? {
+        if (tabs.size <= 1) return activeTab()
+        val nextIdx = (activeIndex + delta % tabs.size + tabs.size) % tabs.size
+        return switchTo(nextIdx)
+    }
+
     fun closeTab(index: Int): BrowserTab {
         if (index !in tabs.indices) return activeTab() ?: createTab()
+        val closingActive = (index == activeIndex)
+        val prevActiveId = activeTab()?.id
         val removed = tabs.removeAt(index)
+        mruIds.remove(removed.id)
         removed.webView.stopLoading()
         removed.webView.destroy()
 
@@ -97,10 +113,18 @@ class TabManager(
             activeIndex = -1
             return createTab()
         }
-        if (activeIndex >= tabs.size) {
-            activeIndex = tabs.lastIndex
+
+        activeIndex = if (!closingActive && prevActiveId != null) {
+            tabs.indexOfFirst { it.id == prevActiveId }.takeIf { it >= 0 } ?: 0
+        } else {
+            // Return to most recently visited remaining tab (Opera Mini 8 behavior)
+            val mruTargetId = mruIds.lastOrNull()
+            val mruIdx = if (mruTargetId != null) tabs.indexOfFirst { it.id == mruTargetId } else -1
+            if (mruIdx >= 0) mruIdx else index.coerceAtMost(tabs.lastIndex)
         }
+
         val current = tabs[activeIndex]
+        recordMru(current.id)
         current.webView.onResume()
         return current
     }
@@ -111,6 +135,7 @@ class TabManager(
             tab.webView.destroy()
         }
         tabs.clear()
+        mruIds.clear()
         activeIndex = -1
     }
 }

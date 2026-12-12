@@ -31,14 +31,26 @@ class ShortcutChordControllerTest {
     }
 
     @Test
-    fun starCombosOpenTabsAndNewTab() {
+    fun starCombosOpenTabsFullscreenSwitchAndDownloads() {
         val controller = ShortcutChordController(timeoutMs = 1500L, nowMs = { 5000L })
 
         assertEquals(Result.WaitingForSecondKey(Prefix.STAR), controller.onKeyDown(LogicalKey.STAR, false))
         assertEquals(Result.Triggered(Action.OPEN_TABS), controller.onKeyDown(LogicalKey.POUND, false))
 
         assertEquals(Result.WaitingForSecondKey(Prefix.STAR), controller.onKeyDown(LogicalKey.STAR, false))
+        assertEquals(Result.Triggered(Action.TOGGLE_FULLSCREEN), controller.onKeyDown(LogicalKey.STAR, false))
+
+        assertEquals(Result.WaitingForSecondKey(Prefix.STAR), controller.onKeyDown(LogicalKey.STAR, false))
         assertEquals(Result.Triggered(Action.NEW_TAB), controller.onKeyDown(LogicalKey.DIGIT_1, false))
+
+        assertEquals(Result.WaitingForSecondKey(Prefix.STAR), controller.onKeyDown(LogicalKey.STAR, false))
+        assertEquals(Result.Triggered(Action.PREV_TAB), controller.onKeyDown(LogicalKey.DIGIT_4, false))
+
+        assertEquals(Result.WaitingForSecondKey(Prefix.STAR), controller.onKeyDown(LogicalKey.STAR, false))
+        assertEquals(Result.Triggered(Action.NEXT_TAB), controller.onKeyDown(LogicalKey.DIGIT_6, false))
+
+        assertEquals(Result.WaitingForSecondKey(Prefix.STAR), controller.onKeyDown(LogicalKey.STAR, false))
+        assertEquals(Result.Triggered(Action.OPEN_DOWNLOADS), controller.onKeyDown(LogicalKey.DIGIT_8, false))
     }
 
     @Test

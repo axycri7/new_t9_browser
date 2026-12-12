@@ -63,3 +63,12 @@ data class HistoryItem(
     val url: String,
     val visitedAt: Long
 )
+
+data class DownloadItem(
+    val id: Long,
+    val systemDownloadId: Long,
+    val fileName: String,
+    val url: String,
+    val mimeType: String,
+    val createdAt: Long
+)

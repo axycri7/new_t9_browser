@@ -47,6 +47,7 @@ class PointerOverlayView @JvmOverloads constructor(
 
     private var targetWebView: T9WebView? = null
     var onTargetChanged: ((WebTargetInfo?) -> Unit)? = null
+    var onTopBoundaryUp: (() -> Unit)? = null
 
     private val snapProbeRunnable = Runnable { probeSnapTarget() }
     private val enterHoldGlideRunnable = Runnable {
@@ -203,6 +204,11 @@ class PointerOverlayView @JvmOverloads constructor(
             if (target != null) {
                 applyTargetVisual(target, density, movePointerToCenter = true)
             } else {
+                // At very top of page pressing UP with no upper link -> notify shell (reveal/focus address bar)
+                if (dy < 0 && wv.scrollY <= 4) {
+                    onTopBoundaryUp?.invoke()
+                    return@evaluateJavascript
+                }
                 // No interactive target ahead in viewport -> scroll smoothly and re-probe
                 clearSnap()
                 val stepY = (wv.height * 0.42f).toInt().coerceAtLeast(80)

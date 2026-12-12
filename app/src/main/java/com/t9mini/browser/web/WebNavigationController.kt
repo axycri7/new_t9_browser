@@ -16,7 +16,8 @@ class WebNavigationController(
     private val pointerOverlay: PointerOverlayView,
     private val onCenterLabelUpdate: (String) -> Unit,
     private val onContextMenuRequested: (WebTargetInfo?) -> Unit,
-    private val onQuickZoomRequested: () -> Unit
+    private val onQuickZoomRequested: () -> Unit,
+    private val onTopBoundaryUp: () -> Unit
 ) {
     private var navMode: NavMode = NavMode.POINTER
     private var webView: T9WebView? = null
@@ -36,6 +37,9 @@ class WebNavigationController(
     init {
         pointerOverlay.onTargetChanged = { target ->
             onCenterLabelUpdate(labelForKind(target?.kind))
+        }
+        pointerOverlay.onTopBoundaryUp = {
+            onTopBoundaryUp()
         }
     }
 
@@ -215,10 +219,17 @@ class WebNavigationController(
             LogicalKey.RIGHT -> "right"
             else -> return false
         }
+        val prevTarget = focusedTarget
+        val prevScrollY = wv.scrollY
         wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.moveFocus('$dir') : '{\"found\":false}'") { raw ->
             val target = WebTargetInfo.parseFromJs(raw)
+            val stuckAtTop = dir == "up" && prevScrollY <= 4 && wv.scrollY <= 4 &&
+                (target == null || (prevTarget != null && target.cxCss == prevTarget.cxCss && target.cyCss == prevTarget.cyCss))
             focusedTarget = target
             onCenterLabelUpdate(labelForKind(target?.kind))
+            if (stuckAtTop) {
+                onTopBoundaryUp()
+            }
         }
         return true
     }

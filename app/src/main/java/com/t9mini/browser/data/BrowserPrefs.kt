@@ -35,6 +35,10 @@ class BrowserPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_SINGLE_COLUMN, true)
         set(value) = prefs.edit().putBoolean(KEY_SINGLE_COLUMN, value).apply()
 
+    var autoHideTopBar: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_HIDE_BAR, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_HIDE_BAR, value).apply()
+
     var bottomBarMode: BottomBarMode
         get() {
             val defaultMode = SoftkeyBarAdapterFactory.defaultMode()
@@ -50,6 +54,7 @@ class BrowserPrefs(context: Context) {
         private const val KEY_BLOCK_IMAGES = "block_images"
         private const val KEY_PAGE_SCROLL_KEYS = "page_scroll_keys"
         private const val KEY_SINGLE_COLUMN = "single_column"
+        private const val KEY_AUTO_HIDE_BAR = "auto_hide_bar"
         private const val KEY_BOTTOM_BAR_MODE = "bottom_bar_mode"
     }
 }

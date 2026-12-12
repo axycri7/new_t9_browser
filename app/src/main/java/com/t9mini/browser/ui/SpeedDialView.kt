@@ -232,6 +232,7 @@ class SpeedDialView @JvmOverloads constructor(
             holder.badge.setTextColor(if (isSelected) focusBorder else subColor)
             if (item != null && item.url.isNotBlank()) {
                 holder.label.text = item.title
+                UiTypography.applyCompactHeadingWeight(holder.label, item.title)
                 holder.sub.text = com.t9mini.browser.util.UrlNormalizer.displayHost(item.url)
                 holder.label.setTextColor(if (isSelected) Color.WHITE else tileText)
                 holder.sub.setTextColor(if (isSelected) Color.parseColor("#D8E6FA") else subColor)

@@ -19,7 +19,8 @@ data class WebTargetInfo(
     val cyCss: Float
 ) {
     val hasLink: Boolean get() = href.startsWith("http://") || href.startsWith("https://")
-    val hasImage: Boolean get() = imgSrc.startsWith("http://") || imgSrc.startsWith("https://")
+    val hasImage: Boolean get() =
+        imgSrc.startsWith("http://") || imgSrc.startsWith("https://") || imgSrc.startsWith("data:image/")
 
     companion object {
         fun parseFromJs(raw: String?): WebTargetInfo? {

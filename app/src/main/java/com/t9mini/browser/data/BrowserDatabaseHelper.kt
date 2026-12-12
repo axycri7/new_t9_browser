@@ -41,10 +41,30 @@ class BrowserDatabaseHelper(context: Context) :
             )
             """.trimIndent()
         )
+        createDownloadsTable(db)
         seedDefaultSpeedDial(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            createDownloadsTable(db)
+        }
+    }
+
+    private fun createDownloadsTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS downloads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                system_download_id INTEGER NOT NULL,
+                file_name TEXT NOT NULL,
+                url TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
 
     private fun seedDefaultSpeedDial(db: SQLiteDatabase) {
         val defaults = listOf(
@@ -150,6 +170,47 @@ class BrowserDatabaseHelper(context: Context) :
         writableDatabase.delete("history", null, null)
     }
 
+    // --- Downloads ---
+    fun recordDownload(systemDownloadId: Long, fileName: String, url: String, mimeType: String) {
+        val cv = ContentValues().apply {
+            put("system_download_id", systemDownloadId)
+            put("file_name", fileName)
+            put("url", url)
+            put("mime_type", mimeType)
+            put("created_at", System.currentTimeMillis())
+        }
+        writableDatabase.insert("downloads", null, cv)
+        writableDatabase.execSQL(
+            "DELETE FROM downloads WHERE id NOT IN (SELECT id FROM downloads ORDER BY created_at DESC LIMIT 100)"
+        )
+    }
+
+    fun getDownloads(limit: Int = 50): List<DownloadItem> {
+        val result = ArrayList<DownloadItem>()
+        readableDatabase.rawQuery(
+            "SELECT id, system_download_id, file_name, url, mime_type, created_at FROM downloads ORDER BY created_at DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                result.add(
+                    DownloadItem(
+                        id = c.getLong(0),
+                        systemDownloadId = c.getLong(1),
+                        fileName = c.getString(2),
+                        url = c.getString(3),
+                        mimeType = c.getString(4),
+                        createdAt = c.getLong(5)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun deleteDownload(id: Long) {
+        writableDatabase.delete("downloads", "id = ?", arrayOf(id.toString()))
+    }
+
     fun searchSuggestions(query: String, limit: Int = 6): List<Pair<String, String>> {
         val q = "%${query.trim()}%"
         val seen = LinkedHashSet<String>()
@@ -181,6 +242,6 @@ class BrowserDatabaseHelper(context: Context) :
 
     companion object {
         private const val DB_NAME = "t9mini.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

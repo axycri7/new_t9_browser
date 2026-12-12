@@ -33,6 +33,8 @@ class T9WebView @JvmOverloads constructor(
         fun onTitleChanged(title: String)
         fun onEditingStateChanged(editing: Boolean)
         fun onFindMatches(activeOrdinal: Int, totalMatches: Int)
+        fun onScrollChanged(scrollY: Int, oldScrollY: Int)
+        fun onDownloadRequested(url: String, userAgent: String, contentDisposition: String, mimeType: String)
     }
 
     var listener: Listener? = null
@@ -71,6 +73,10 @@ class T9WebView @JvmOverloads constructor(
 
         setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             listener?.onFindMatches(activeMatchOrdinal, numberOfMatches)
+        }
+
+        setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            listener?.onDownloadRequested(url, userAgent, contentDisposition, mimetype)
         }
 
         webViewClient = object : WebViewClient() {
@@ -113,6 +119,13 @@ class T9WebView @JvmOverloads constructor(
             override fun onReceivedTitle(view: WebView, title: String?) {
                 listener?.onTitleChanged(title.orEmpty())
             }
+        }
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        if (t != oldt) {
+            listener?.onScrollChanged(t, oldt)
         }
     }
 

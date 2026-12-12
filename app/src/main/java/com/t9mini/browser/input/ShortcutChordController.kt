@@ -23,8 +23,12 @@ class ShortcutChordController(
         TOGGLE_NAV_MODE,      // #8
         TOGGLE_NIGHT_MODE,    // #9
         RELOAD_OR_STOP,       // #0
-        OPEN_TABS,            // *# or **
-        NEW_TAB               // *1
+        OPEN_TABS,            // *#
+        TOGGLE_FULLSCREEN,    // **
+        NEW_TAB,              // *1
+        PREV_TAB,             // *4
+        NEXT_TAB,             // *6
+        OPEN_DOWNLOADS        // *8
     }
 
     sealed class Result {
@@ -94,8 +98,12 @@ class ShortcutChordController(
                 else -> Result.Cancelled
             }
             Prefix.STAR -> when (key) {
-                LogicalKey.POUND, LogicalKey.STAR -> Result.Triggered(Action.OPEN_TABS)
+                LogicalKey.POUND -> Result.Triggered(Action.OPEN_TABS)
+                LogicalKey.STAR -> Result.Triggered(Action.TOGGLE_FULLSCREEN)
                 LogicalKey.DIGIT_1 -> Result.Triggered(Action.NEW_TAB)
+                LogicalKey.DIGIT_4 -> Result.Triggered(Action.PREV_TAB)
+                LogicalKey.DIGIT_6 -> Result.Triggered(Action.NEXT_TAB)
+                LogicalKey.DIGIT_8 -> Result.Triggered(Action.OPEN_DOWNLOADS)
                 else -> Result.Cancelled
             }
             Prefix.NONE -> Result.NotConsumed

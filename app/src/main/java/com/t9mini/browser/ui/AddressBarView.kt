@@ -123,6 +123,7 @@ class AddressBarView @JvmOverloads constructor(
 
     fun setTitleOrUrl(text: String, isSecure: Boolean, isLoading: Boolean) {
         titleView.text = text
+        UiTypography.applyCompactHeadingWeight(titleView, text)
         statusIcon.text = when {
             isLoading -> "↻"
             isSecure -> "S"

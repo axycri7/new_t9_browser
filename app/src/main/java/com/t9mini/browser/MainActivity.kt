@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.t9mini.browser.data.BottomBarMode
 import com.t9mini.browser.data.BrowserDatabaseHelper
 import com.t9mini.browser.data.BrowserPrefs
+import com.t9mini.browser.data.DownloadHelper
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
@@ -33,6 +37,7 @@ import com.t9mini.browser.ui.AddressBarView
 import com.t9mini.browser.ui.FindInPageBarView
 import com.t9mini.browser.ui.ListOverlayView
 import com.t9mini.browser.ui.OperaMenuOverlay
+import com.t9mini.browser.ui.ShortcutHintOverlay
 import com.t9mini.browser.ui.SoftkeyBarView
 import com.t9mini.browser.ui.SpeedDialView
 import com.t9mini.browser.ui.UrlInputOverlay
@@ -50,6 +55,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: BrowserPrefs
     private lateinit var db: BrowserDatabaseHelper
+    private lateinit var downloadHelper: DownloadHelper
     private lateinit var tabManager: TabManager
     private lateinit var chordController: ShortcutChordController
     private lateinit var navController: WebNavigationController
@@ -65,18 +71,38 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listOverlay: ListOverlayView
     private lateinit var urlInputOverlay: UrlInputOverlay
     private lateinit var menuOverlay: OperaMenuOverlay
+    private lateinit var shortcutHintOverlay: ShortcutHintOverlay
     private lateinit var findBar: FindInPageBarView
     private lateinit var softkeyBar: SoftkeyBarView
 
     private var editingSpeedDialSlot: Int = -1
     private var contextMenuTarget: WebTargetInfo? = null
     private var lastBackPressMs: Long = 0L
+    private var isFullscreenLocked: Boolean = false
+    private var topBarHiddenByScroll: Boolean = false
+    private var lastTopBoundaryUpMs: Long = 0L
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var holdingChordPrefix: ShortcutChordController.Prefix = ShortcutChordController.Prefix.NONE
+    private val showChordHintRunnable = Runnable {
+        when (holdingChordPrefix) {
+            ShortcutChordController.Prefix.POUND -> shortcutHintOverlay.showPoundSheet(prefs.nightMode)
+            ShortcutChordController.Prefix.STAR -> shortcutHintOverlay.showStarSheet(prefs.nightMode)
+            ShortcutChordController.Prefix.NONE -> Unit
+        }
+    }
+    private val hideChordHintTimeoutRunnable = Runnable {
+        shortcutHintOverlay.hide()
+        addressBar.setChordHint(null)
+        addressBar.setModeIndicator(prefs.navMode.badge)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         prefs = BrowserPrefs(this)
         db = BrowserDatabaseHelper(this)
+        downloadHelper = DownloadHelper(this, db)
         chordController = ShortcutChordController()
         softkeyAdapter = SoftkeyBarAdapterFactory.create(this, prefs.bottomBarMode)
         activeBottomBarMode = prefs.bottomBarMode
@@ -124,6 +150,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null)
         tabManager.destroyAll()
         db.close()
         super.onDestroy()
@@ -149,6 +176,7 @@ class MainActivity : AppCompatActivity() {
         listOverlay = ListOverlayView(this)
         urlInputOverlay = UrlInputOverlay(this)
         menuOverlay = OperaMenuOverlay(this)
+        shortcutHintOverlay = ShortcutHintOverlay(this)
 
         contentHost.addView(webContainer, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -166,6 +194,9 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
         contentHost.addView(menuOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        contentHost.addView(shortcutHintOverlay, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
@@ -255,6 +286,11 @@ class MainActivity : AppCompatActivity() {
             onQuickZoomRequested = {
                 if (!isAnyOverlayShowing() && activeTabIsWeb()) {
                     cycleQuickZoom()
+                }
+            },
+            onTopBoundaryUp = {
+                if (!isAnyOverlayShowing() && activeTabIsWeb()) {
+                    handleTopBoundaryUp()
                 }
             }
         )
@@ -354,6 +390,44 @@ class MainActivity : AppCompatActivity() {
                     findBar.setMatchCount(activeOrdinal, totalMatches)
                 }
             }
+
+            override fun onScrollChanged(scrollY: Int, oldScrollY: Int) {
+                if (wv != activeTab()?.webView || !activeTabIsWeb() || isAnyOverlayShowing()) return
+                if (!prefs.autoHideTopBar || isFullscreenLocked) return
+                val dy = scrollY - oldScrollY
+                if (scrollY <= 12) {
+                    if (topBarHiddenByScroll) {
+                        topBarHiddenByScroll = false
+                        updateTopBarVisibility()
+                    }
+                } else if (dy > 14 && scrollY > 48) {
+                    if (!topBarHiddenByScroll) {
+                        topBarHiddenByScroll = true
+                        updateTopBarVisibility()
+                    }
+                } else if (dy < -14) {
+                    if (topBarHiddenByScroll) {
+                        topBarHiddenByScroll = false
+                        updateTopBarVisibility()
+                    }
+                }
+            }
+
+            override fun onDownloadRequested(
+                url: String,
+                userAgent: String,
+                contentDisposition: String,
+                mimeType: String
+            ) {
+                val res = downloadHelper.enqueueDownload(
+                    url = url,
+                    userAgent = userAgent,
+                    contentDisposition = contentDisposition,
+                    mimeType = mimeType,
+                    isImage = mimeType.startsWith("image/", ignoreCase = true)
+                )
+                toast(res.message)
+            }
         }
     }
 
@@ -429,28 +503,41 @@ class MainActivity : AppCompatActivity() {
             return false
         }
 
-        // 6. Global Opera Mini '#' and '*' chord shortcuts
+        // 6. Global Opera Mini '#' and '*' chord shortcuts (long-press shows cheat-sheet)
         if (action == KeyEvent.ACTION_DOWN) {
+            if ((key == LogicalKey.POUND || key == LogicalKey.STAR) && repeatCount > 0) {
+                // Key repeat while holding '#' or '*' immediately shows the shortcut sheet
+                if (!shortcutHintOverlay.isShowing() && holdingChordPrefix != ShortcutChordController.Prefix.NONE) {
+                    uiHandler.removeCallbacks(showChordHintRunnable)
+                    showChordHintRunnable.run()
+                }
+                return true
+            }
             when (val res = chordController.onKeyDown(key, isTextInputActive = false)) {
                 is ShortcutChordController.Result.WaitingForSecondKey -> {
                     val hint = if (res.prefix == ShortcutChordController.Prefix.POUND) "#_" else "*_"
                     addressBar.setChordHint(hint)
+                    holdingChordPrefix = res.prefix
+                    uiHandler.removeCallbacks(showChordHintRunnable)
+                    uiHandler.removeCallbacks(hideChordHintTimeoutRunnable)
+                    uiHandler.postDelayed(showChordHintRunnable, 480L)
+                    uiHandler.postDelayed(hideChordHintTimeoutRunnable, 1600L)
                     return true
                 }
                 is ShortcutChordController.Result.Triggered -> {
-                    addressBar.setChordHint(null)
-                    addressBar.setModeIndicator(prefs.navMode.badge)
+                    clearChordHints()
                     executeChordAction(res.action)
                     return true
                 }
                 ShortcutChordController.Result.Cancelled -> {
-                    addressBar.setChordHint(null)
-                    addressBar.setModeIndicator(prefs.navMode.badge)
+                    clearChordHints()
                     return true
                 }
                 ShortcutChordController.Result.NotConsumed -> Unit
             }
         } else if (action == KeyEvent.ACTION_UP && (key == LogicalKey.POUND || key == LogicalKey.STAR)) {
+            uiHandler.removeCallbacks(showChordHintRunnable)
+            holdingChordPrefix = ShortcutChordController.Prefix.NONE
             return true
         }
 
@@ -491,11 +578,68 @@ class MainActivity : AppCompatActivity() {
             ShortcutChordController.Action.TOGGLE_NIGHT_MODE -> toggleNightMode()
             ShortcutChordController.Action.RELOAD_OR_STOP -> reloadOrStopActiveTab()
             ShortcutChordController.Action.OPEN_TABS -> openTabSwitcher()
+            ShortcutChordController.Action.TOGGLE_FULLSCREEN -> toggleFullscreen()
             ShortcutChordController.Action.NEW_TAB -> {
                 tabManager.createTab(null)
                 syncActiveTabUi()
             }
+            ShortcutChordController.Action.PREV_TAB -> {
+                if (tabManager.count() > 1) {
+                    tabManager.switchRelative(-1)
+                    syncActiveTabUi()
+                    toast("Tab ${tabManager.activeIndex + 1}/${tabManager.count()}")
+                }
+            }
+            ShortcutChordController.Action.NEXT_TAB -> {
+                if (tabManager.count() > 1) {
+                    tabManager.switchRelative(1)
+                    syncActiveTabUi()
+                    toast("Tab ${tabManager.activeIndex + 1}/${tabManager.count()}")
+                }
+            }
+            ShortcutChordController.Action.OPEN_DOWNLOADS -> openDownloads()
         }
+    }
+
+    private fun clearChordHints() {
+        holdingChordPrefix = ShortcutChordController.Prefix.NONE
+        uiHandler.removeCallbacks(showChordHintRunnable)
+        uiHandler.removeCallbacks(hideChordHintTimeoutRunnable)
+        shortcutHintOverlay.hide()
+        addressBar.setChordHint(null)
+        addressBar.setModeIndicator(prefs.navMode.badge)
+    }
+
+    private fun toggleFullscreen() {
+        isFullscreenLocked = !isFullscreenLocked
+        if (!isFullscreenLocked) topBarHiddenByScroll = false
+        updateTopBarVisibility()
+        toast(if (isFullscreenLocked) "Fullscreen ON (**)" else "Fullscreen OFF")
+    }
+
+    private fun handleTopBoundaryUp() {
+        if (addressBar.visibility != View.VISIBLE) {
+            isFullscreenLocked = false
+            topBarHiddenByScroll = false
+            updateTopBarVisibility()
+            lastTopBoundaryUpMs = SystemClock.uptimeMillis()
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        if (now - lastTopBoundaryUpMs < 1600L) {
+            lastTopBoundaryUpMs = 0L
+            openUrlInput()
+        } else {
+            lastTopBoundaryUpMs = now
+            toast("Press ↑ again for Address")
+        }
+    }
+
+    private fun updateTopBarVisibility() {
+        val shouldShow = !activeTabIsWeb() ||
+            isAnyOverlayShowing() ||
+            (!isFullscreenLocked && !topBarHiddenByScroll)
+        addressBar.visibility = if (shouldShow) View.VISIBLE else View.GONE
     }
 
     private fun openMainMenu() {
@@ -503,6 +647,9 @@ class MainActivity : AppCompatActivity() {
         val isSpeedDial = tab?.isSpeedDial != false
         val items = ArrayList<OperaMenuOverlay.MenuItem>()
         items.add(OperaMenuOverlay.MenuItem("url", "Enter Address", "#1"))
+        if (!isSpeedDial && tab?.webView?.canGoForward() == true) {
+            items.add(OperaMenuOverlay.MenuItem("forward", "Forward", "→"))
+        }
         items.add(OperaMenuOverlay.MenuItem("tabs", "Tabs (${tabManager.count()})", "*#"))
         items.add(OperaMenuOverlay.MenuItem("bookmarks", "Bookmarks", "#2"))
         if (isSpeedDial) {
@@ -511,6 +658,7 @@ class MainActivity : AppCompatActivity() {
             items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", ""))
         }
         items.add(OperaMenuOverlay.MenuItem("history", "History", "#5"))
+        items.add(OperaMenuOverlay.MenuItem("downloads", "Downloads", "*8"))
         if (!isSpeedDial) {
             items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3"))
         } else {
@@ -521,6 +669,7 @@ class MainActivity : AppCompatActivity() {
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7"))
 
         menuOverlay.show(items, prefs.nightMode)
+        updateTopBarVisibility()
         setSoftkeys("Select", "", "Close")
     }
 
@@ -534,6 +683,7 @@ class MainActivity : AppCompatActivity() {
             items.add(OperaMenuOverlay.MenuItem("ctx_bm_link", "Bookmark Link", ""))
         }
         if (target?.hasImage == true) {
+            items.add(OperaMenuOverlay.MenuItem("ctx_save_img", "Save Image", ""))
             items.add(OperaMenuOverlay.MenuItem("ctx_open_img", "Open Image", ""))
             items.add(OperaMenuOverlay.MenuItem("ctx_copy_img", "Copy Image URL", ""))
         }
@@ -543,6 +693,7 @@ class MainActivity : AppCompatActivity() {
         items.add(OperaMenuOverlay.MenuItem("ctx_copy_page", "Copy Page URL", ""))
 
         menuOverlay.show(items, prefs.nightMode)
+        updateTopBarVisibility()
         setSoftkeys("Select", "", "Close")
     }
 
@@ -550,6 +701,7 @@ class MainActivity : AppCompatActivity() {
         val target = contextMenuTarget
         when (id) {
             "url" -> openUrlInput()
+            "forward" -> activeTab()?.webView?.let { if (it.canGoForward()) it.goForward() }
             "tabs" -> openTabSwitcher()
             "new_tab" -> {
                 tabManager.createTab(null)
@@ -565,6 +717,7 @@ class MainActivity : AppCompatActivity() {
             }
             "edit_sd" -> openSpeedDialEditor(speedDialView.getSelectedSlot(), speedDialView.getSelectedItem())
             "history" -> openHistory()
+            "downloads" -> openDownloads()
             "find" -> openFindInPage()
             "nav_mode" -> toggleNavMode()
             "night" -> toggleNightMode()
@@ -589,6 +742,17 @@ class MainActivity : AppCompatActivity() {
                 if (target?.hasLink == true) {
                     db.addBookmark(target.text.ifBlank { UrlNormalizer.displayHost(target.href) }, target.href)
                     toast("Link bookmarked")
+                }
+            }
+            "ctx_save_img" -> {
+                if (target?.hasImage == true) {
+                    val ua = activeTab()?.webView?.settings?.userAgentString
+                    val res = downloadHelper.enqueueDownload(
+                        url = target.imgSrc,
+                        userAgent = ua,
+                        isImage = true
+                    )
+                    toast(res.message)
                 }
             }
             "ctx_open_img" -> {
@@ -631,6 +795,7 @@ class MainActivity : AppCompatActivity() {
         editingSpeedDialSlot = -1
         setBackgroundFocusBlocked(true)
         urlInputOverlay.show(activeTab()?.url.orEmpty(), prefs.nightMode)
+        updateTopBarVisibility()
         setSoftkeys("Go", "", "Cancel")
     }
 
@@ -729,6 +894,41 @@ class MainActivity : AppCompatActivity() {
         setSoftkeys("Clear", "Open", "Back")
     }
 
+    private fun openDownloads() {
+        fun buildRows(): List<ListOverlayView.RowItem> =
+            db.getDownloads().map { item ->
+                ListOverlayView.RowItem(
+                    id = item.id.toString(),
+                    title = item.fileName,
+                    subtitle = UrlNormalizer.displayHost(item.url),
+                    valueRight = downloadHelper.queryStatusLabel(item.systemDownloadId)
+                )
+            }
+
+        listOverlay.show(
+            title = "DOWNLOADS (Left=Del)",
+            rows = buildRows(),
+            night = prefs.nightMode,
+            leftActionLabel = "Del",
+            centerActionLabel = "Open",
+            rightActionLabel = "Back",
+            onSelect = { row, _ ->
+                val item = db.getDownloads().firstOrNull { it.id.toString() == row.id }
+                if (item != null && !downloadHelper.openDownload(item)) {
+                    toast("File not ready or no viewer")
+                }
+            },
+            onSecondary = { row, _ ->
+                if (row != null) {
+                    db.deleteDownload(row.id.toLong())
+                    listOverlay.updateRows(buildRows())
+                }
+            }
+        )
+        updateTopBarVisibility()
+        setSoftkeys("Del", "Open", "Back")
+    }
+
     private fun openTabSwitcher() {
         fun buildRows(): List<ListOverlayView.RowItem> {
             val rows = ArrayList<ListOverlayView.RowItem>()
@@ -782,6 +982,7 @@ class MainActivity : AppCompatActivity() {
             ListOverlayView.RowItem("night", "Night Mode", "Dark UI + inverted pages", if (prefs.nightMode) "ON" else "OFF"),
             ListOverlayView.RowItem("zoom", "Text Size", "Page font scaling (key 5)", "${prefs.textZoom}%"),
             ListOverlayView.RowItem("reflow", "Single Column", "Wrap wide pages to screen", if (prefs.singleColumn) "ON" else "OFF"),
+            ListOverlayView.RowItem("autohide", "Auto-Hide Bar", "Hide top bar while scrolling", if (prefs.autoHideTopBar) "ON" else "OFF"),
             ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
             ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
             ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", "4-way fast page scroll keys", if (prefs.pageScrollKeys) "ON" else "OFF"),
@@ -807,6 +1008,11 @@ class MainActivity : AppCompatActivity() {
                         prefs.textZoom = steps[nextIdx]
                     }
                     "reflow" -> prefs.singleColumn = !prefs.singleColumn
+                    "autohide" -> {
+                        prefs.autoHideTopBar = !prefs.autoHideTopBar
+                        if (!prefs.autoHideTopBar) topBarHiddenByScroll = false
+                        updateTopBarVisibility()
+                    }
                     "ua" -> {
                         val modes = UserAgentMode.entries
                         val nextIdx = (modes.indexOf(prefs.userAgentMode) + 1) % modes.size
@@ -940,6 +1146,8 @@ class MainActivity : AppCompatActivity() {
         syncAddressBar(tab)
         addressBar.setTabCount(tabManager.count())
         addressBar.setProgress(if (tab.isLoading) tab.progress else 0)
+        topBarHiddenByScroll = false
+        updateTopBarVisibility()
         updateSoftkeyLabels()
     }
 
@@ -980,6 +1188,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateSoftkeyLabels() {
+        updateTopBarVisibility()
         if (isAnyOverlayShowing()) return
         val tab = activeTab()
         if (tab == null || tab.isSpeedDial) {

@@ -205,6 +205,7 @@ class ListOverlayView @JvmOverloads constructor(
 
             val title = TextView(context)
             title.text = item.title
+            UiTypography.applyCompactHeadingWeight(title, item.title)
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             title.isSingleLine = true
             title.ellipsize = TextUtils.TruncateAt.END
