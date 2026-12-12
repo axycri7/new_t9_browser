@@ -239,9 +239,9 @@ class WebNavigationController(
         focusedTarget = target
         onCenterLabelUpdate(labelForKind(target.kind))
         if (target.kind == "input") {
-            val density = wv.resources.displayMetrics.density.coerceAtLeast(1f)
-            val x = (target.cxCss * density).coerceIn(1f, wv.width.toFloat().coerceAtLeast(1f))
-            val y = (target.cyCss * density).coerceIn(1f, wv.height.toFloat().coerceAtLeast(1f))
+            val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+            val x = (target.cxCss * scale).coerceIn(1f, wv.width.toFloat().coerceAtLeast(1f))
+            val y = (target.cyCss * scale).coerceIn(1f, wv.height.toFloat().coerceAtLeast(1f))
             wv.dispatchSyntheticTap(x, y, expectTextInput = true)
         }
     }

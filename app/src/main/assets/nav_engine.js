@@ -4,6 +4,11 @@
   var SELECTOR = 'a[href], button, input:not([type="hidden"]), textarea, select, [role="button"], [role="link"], [onclick], summary';
   var focusedEl = null;
 
+  function vvOffX() { return (window.visualViewport && window.visualViewport.offsetLeft) || 0; }
+  function vvOffY() { return (window.visualViewport && window.visualViewport.offsetTop) || 0; }
+  function vvWidth() { return (window.visualViewport && window.visualViewport.width) || window.innerWidth || 225; }
+  function vvHeight() { return (window.visualViewport && window.visualViewport.height) || window.innerHeight || 400; }
+
   function ensureStyle() {
     if (document.getElementById('__t9_nav_style')) return;
     var st = document.createElement('style');
@@ -76,18 +81,24 @@
   function serializeTarget(el, overrideCx, overrideCy) {
     if (!el) return JSON.stringify({ found: false, kind: 'none' });
     var r = el.getBoundingClientRect();
-    var cx = (typeof overrideCx === 'number') ? overrideCx : (r.left + r.right) / 2;
-    var cy = (typeof overrideCy === 'number') ? overrideCy : (r.top + r.bottom) / 2;
+    var ox = vvOffX();
+    var oy = vvOffY();
+    var left = r.left - ox;
+    var top = r.top - oy;
+    var right = r.right - ox;
+    var bottom = r.bottom - oy;
+    var cx = (typeof overrideCx === 'number') ? overrideCx : (left + right) / 2;
+    var cy = (typeof overrideCy === 'number') ? overrideCy : (top + bottom) / 2;
     return JSON.stringify({
       found: true,
       kind: elementKind(el),
       href: resolveHref(el),
       text: resolveLabel(el),
       imgSrc: resolveImgSrc(el),
-      left: r.left,
-      top: r.top,
-      right: r.right,
-      bottom: r.bottom,
+      left: left,
+      top: top,
+      right: right,
+      bottom: bottom,
       cx: cx,
       cy: cy
     });
@@ -105,14 +116,18 @@
 
   function findSnap(cssX, cssY, radius) {
     var r = radius || 18;
-    var direct = document.elementFromPoint(cssX, cssY);
+    var ox = vvOffX();
+    var oy = vvOffY();
+    var layoutX = cssX + ox;
+    var layoutY = cssY + oy;
+    var direct = document.elementFromPoint(layoutX, layoutY);
     if (direct) {
       var cur = direct;
       while (cur && cur !== document.body && cur !== document.documentElement) {
         if (cur.matches && cur.matches(SELECTOR) && isVisible(cur)) {
           var dr = cur.getBoundingClientRect();
-          var cx = Math.max(dr.left + 2, Math.min(dr.right - 2, cssX));
-          var cy = Math.max(dr.top + 2, Math.min(dr.bottom - 2, cssY));
+          var cx = Math.max(dr.left - ox + 2, Math.min(dr.right - ox - 2, cssX));
+          var cy = Math.max(dr.top - oy + 2, Math.min(dr.bottom - oy - 2, cssY));
           return serializeTarget(cur, cx, cy);
         }
         cur = cur.parentElement;
@@ -125,13 +140,16 @@
     var els = getInteractiveElements();
     var best = null;
     var bestDist = r;
+    var vw = vvWidth();
+    var vh = vvHeight();
     for (var i = 0; i < els.length; i++) {
       var rect = els[i].getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) {
+      var rl = rect.left - ox, rt = rect.top - oy, rr = rect.right - ox, rb = rect.bottom - oy;
+      if (rb < 0 || rt > vh || rr < 0 || rl > vw) {
         continue;
       }
-      var nx = Math.max(rect.left, Math.min(cssX, rect.right));
-      var ny = Math.max(rect.top, Math.min(cssY, rect.bottom));
+      var nx = Math.max(rl, Math.min(cssX, rr));
+      var ny = Math.max(rt, Math.min(cssY, rb));
       var dx = cssX - nx;
       var dy = cssY - ny;
       var dist = Math.sqrt(dx * dx + dy * dy);
@@ -146,16 +164,18 @@
   }
 
   /**
-   * Opera Mini 8 style smart tap-jump for Hybrid Virtual Pointer:
+   * Smart tap-jump for Hybrid Virtual Pointer:
    * finds the next interactive element in `dir` within the visible viewport.
    */
   function findDirectionalTarget(cssX, cssY, dir) {
     var els = getInteractiveElements();
-    var vh = window.innerHeight || 400;
-    var vw = window.innerWidth || 225;
+    var ox = vvOffX();
+    var oy = vvOffY();
+    var vh = vvHeight();
+    var vw = vvWidth();
 
     var currentEl = null;
-    var direct = document.elementFromPoint(cssX, cssY);
+    var direct = document.elementFromPoint(cssX + ox, cssY + oy);
     while (direct && direct !== document.body && direct !== document.documentElement) {
       if (direct.matches && direct.matches(SELECTOR)) {
         currentEl = direct;
@@ -171,10 +191,11 @@
       var cand = els[i];
       if (cand === currentEl) continue;
       var r = cand.getBoundingClientRect();
-      if (r.bottom <= 2 || r.top >= vh - 2 || r.right <= 2 || r.left >= vw - 2) continue;
+      var rl = r.left - ox, rt = r.top - oy, rr = r.right - ox, rb = r.bottom - oy;
+      if (rb <= 2 || rt >= vh - 2 || rr <= 2 || rl >= vw - 2) continue;
 
-      var tx = (r.left + r.right) / 2;
-      var ty = (r.top + r.bottom) / 2;
+      var tx = (rl + rr) / 2;
+      var ty = (rt + rb) / 2;
       var dx = tx - cssX;
       var dy = ty - cssY;
 
@@ -402,12 +423,12 @@
     var st = document.createElement('style');
     st.id = '__t9_single_col_style';
     st.textContent =
-      'html, body { width: 100% !important; max-width: 100vw !important; margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; overflow-x: hidden !important; } ' +
+      'html, body { width: 100% !important; max-width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; overflow-x: hidden !important; } ' +
       '* { min-width: 0 !important; box-sizing: border-box !important; } ' +
       'body, div, section, article, main, header, footer, nav, p, li, h1, h2, h3, h4, h5, h6, blockquote, center { ' +
-      '  max-width: 100vw !important; overflow-wrap: break-word !important; word-wrap: break-word !important; ' +
+      '  max-width: 100% !important; overflow-wrap: break-word !important; word-wrap: break-word !important; ' +
       '} ' +
-      'table { width: 100% !important; max-width: 100vw !important; } ' +
+      'table { width: 100% !important; max-width: 100% !important; } ' +
       'td, th { width: auto !important; white-space: normal !important; overflow-wrap: break-word !important; } ' +
       'a, span, font, b, strong, em, small { white-space: normal !important; overflow-wrap: break-word !important; } ' +
       'pre, code { white-space: pre-wrap !important; overflow-wrap: break-word !important; max-width: 100% !important; } ' +

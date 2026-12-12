@@ -28,6 +28,7 @@ import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
+import com.t9mini.browser.data.ZoomMode
 import com.t9mini.browser.device.DeviceProfile
 import com.t9mini.browser.device.SoftkeyBarAdapter
 import com.t9mini.browser.device.SoftkeyBarAdapterFactory
@@ -89,6 +90,7 @@ class MainActivity : AppCompatActivity() {
     private var isFullscreenLocked: Boolean = false
     private var topBarHiddenByScroll: Boolean = false
     private var lastTopBoundaryUpMs: Long = 0L
+    private var activeToast: Toast? = null
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val destructiveGuard = TwoStepConfirmGuard(timeoutMs = 2500L)
@@ -300,7 +302,8 @@ class MainActivity : AppCompatActivity() {
             T9WebView(ctx).apply {
                 applySettings(
                     prefs.nightMode,
-                    prefs.textZoom,
+                    prefs.zoomMode,
+                    prefs.zoomPercent,
                     prefs.userAgentMode,
                     prefs.blockImages,
                     prefs.singleColumn
@@ -915,11 +918,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun cycleQuickZoom() {
-        val steps = listOf(85, 100, 120, 140)
-        val nextIdx = (steps.indexOf(prefs.textZoom) + 1) % steps.size
-        prefs.textZoom = steps[nextIdx]
+        prefs.zoomPercent = ZoomMode.nextZoomPercent(prefs.zoomPercent)
         applyGlobalThemeAndSettings()
-        toast("Zoom: ${prefs.textZoom}%")
+        toast("${prefs.zoomMode.shortLabel} Zoom: ${prefs.zoomPercent}%")
     }
 
     private fun copyToClipboard(label: String, text: String) {
@@ -1151,7 +1152,8 @@ class MainActivity : AppCompatActivity() {
         fun buildRows(): List<ListOverlayView.RowItem> = listOf(
             ListOverlayView.RowItem("nav", "Nav Mode", valueRight = if (prefs.navMode == NavMode.POINTER) "Pointer" else "Focus"),
             ListOverlayView.RowItem("night", "Night Mode", valueRight = if (prefs.nightMode) "ON" else "OFF"),
-            ListOverlayView.RowItem("zoom", "Text Size", valueRight = "${prefs.textZoom}%"),
+            ListOverlayView.RowItem("zoom_mode", "Zoom Mode", valueRight = prefs.zoomMode.label),
+            ListOverlayView.RowItem("zoom", "Zoom Level", valueRight = "${prefs.zoomPercent}%"),
             ListOverlayView.RowItem("reflow", "Single Column", valueRight = if (prefs.singleColumn) "ON" else "OFF"),
             ListOverlayView.RowItem("autohide", "Auto-Hide Bar", valueRight = if (prefs.autoHideTopBar) "ON" else "OFF"),
             ListOverlayView.RowItem("img", "Load Images", valueRight = if (prefs.blockImages) "OFF" else "ON"),
@@ -1179,10 +1181,11 @@ class MainActivity : AppCompatActivity() {
                         prefs.navMode = if (prefs.navMode == NavMode.POINTER) NavMode.FOCUS else NavMode.POINTER
                     }
                     "night" -> prefs.nightMode = !prefs.nightMode
+                    "zoom_mode" -> {
+                        prefs.zoomMode = if (prefs.zoomMode == ZoomMode.TEXT) ZoomMode.PAGE else ZoomMode.TEXT
+                    }
                     "zoom" -> {
-                        val steps = listOf(85, 100, 120, 140)
-                        val nextIdx = (steps.indexOf(prefs.textZoom) + 1) % steps.size
-                        prefs.textZoom = steps[nextIdx]
+                        prefs.zoomPercent = ZoomMode.nextZoomPercent(prefs.zoomPercent)
                     }
                     "reflow" -> prefs.singleColumn = !prefs.singleColumn
                     "autohide" -> {
@@ -1360,7 +1363,8 @@ class MainActivity : AppCompatActivity() {
         for (tab in tabManager.allTabs()) {
             tab.webView.applySettings(
                 night,
-                prefs.textZoom,
+                prefs.zoomMode,
+                prefs.zoomPercent,
                 prefs.userAgentMode,
                 prefs.blockImages,
                 prefs.singleColumn
@@ -1399,6 +1403,7 @@ class MainActivity : AppCompatActivity() {
         tabManager.allTabs().firstOrNull { it.webView === wv }
 
     private fun toast(msg: String) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        activeToast?.cancel()
+        activeToast = Toast.makeText(this, msg, Toast.LENGTH_SHORT).also { it.show() }
     }
 }

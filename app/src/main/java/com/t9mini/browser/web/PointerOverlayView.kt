@@ -178,14 +178,14 @@ class PointerOverlayView @JvmOverloads constructor(
             return
         }
         ensureInitialized()
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val cssX = pointerX / density
-        val cssY = pointerY / density
+        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+        val cssX = pointerX / scale
+        val cssY = pointerY / scale
         wv.evaluateJavascript(
             "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, 18) : '{\"found\":false}'"
         ) { raw ->
             val target = WebTargetInfo.parseFromJs(raw)
-            applyTargetVisual(target, density, movePointerToCenter = false)
+            applyTargetVisual(target, scale, movePointerToCenter = false)
             callback(target)
         }
     }
@@ -199,16 +199,16 @@ class PointerOverlayView @JvmOverloads constructor(
             dx < 0 -> "left"
             else -> "right"
         }
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val cssX = pointerX / density
-        val cssY = pointerY / density
+        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+        val cssX = pointerX / scale
+        val cssY = pointerY / scale
 
         wv.evaluateJavascript(
             "window.__t9Nav ? window.__t9Nav.findDirectionalTarget($cssX, $cssY, '$dir') : '{\"found\":false}'"
         ) { raw ->
             val target = WebTargetInfo.parseFromJs(raw)
             if (target != null) {
-                applyTargetVisual(target, density, movePointerToCenter = true)
+                applyTargetVisual(target, scale, movePointerToCenter = true)
             } else {
                 // At very top of page pressing UP with no upper link -> notify shell (reveal/focus address bar)
                 if (dy < 0 && wv.scrollY <= 4) {
@@ -266,15 +266,15 @@ class PointerOverlayView @JvmOverloads constructor(
         if (visibility != VISIBLE) return
         ensureInitialized()
 
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        val cssX = pointerX / density
-        val cssY = pointerY / density
+        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+        val cssX = pointerX / scale
+        val cssY = pointerY / scale
 
         wv.evaluateJavascript(
             "window.__t9Nav ? window.__t9Nav.findSnap($cssX, $cssY, 16) : '{\"found\":false}'"
         ) { raw ->
             val target = WebTargetInfo.parseFromJs(raw)
-            applyTargetVisual(target, density, movePointerToCenter = false)
+            applyTargetVisual(target, scale, movePointerToCenter = false)
         }
     }
 

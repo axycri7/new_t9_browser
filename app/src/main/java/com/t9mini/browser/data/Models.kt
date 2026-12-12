@@ -10,6 +10,27 @@ enum class NavMode(val code: String, val badge: String, val label: String) {
     }
 }
 
+enum class ZoomMode(val code: String, val label: String, val shortLabel: String) {
+    TEXT("text", "Text Only", "Text"),
+    PAGE("page", "Whole Page", "Page");
+
+    companion object {
+        val ZOOM_STEPS: List<Int> = listOf(75, 85, 100, 120, 140)
+
+        fun fromCode(code: String?): ZoomMode =
+            entries.firstOrNull { it.code == code } ?: TEXT
+
+        fun nextZoomPercent(current: Int): Int {
+            val idx = ZOOM_STEPS.indexOf(current)
+            return if (idx >= 0) {
+                ZOOM_STEPS[(idx + 1) % ZOOM_STEPS.size]
+            } else {
+                ZOOM_STEPS.firstOrNull { it > current } ?: ZOOM_STEPS.first()
+            }
+        }
+    }
+}
+
 enum class BottomBarMode(val code: String, val label: String) {
     SONIM_NATIVE("sonim_native", "Sonim Native"),
     COMPACT_IMMERSIVE("compact_immersive", "Hide Sys Nav"),

@@ -15,6 +15,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.t9mini.browser.data.UserAgentMode
+import com.t9mini.browser.data.ZoomMode
 
 /**
  * Lightweight system WebView configured for API 22..36 non-touch T9 phones.
@@ -46,6 +47,14 @@ class T9WebView @JvmOverloads constructor(
 
     private var nightModeEnabled: Boolean = false
     private var singleColumnEnabled: Boolean = true
+    private var activeZoomMode: ZoomMode = ZoomMode.TEXT
+    private var activeZoomPercent: Int = 100
+
+    /** Live WebView physical-px / CSS-px scale tracked natively via WebViewClient.onScaleChanged. */
+    var currentWebScale: Float = resources.displayMetrics.density.coerceAtLeast(1f)
+        private set
+    private var expectedWebScale: Float = currentWebScale
+    private var pageFloorScale: Float = currentWebScale
     private val defaultUserAgent: String = settings.userAgentString
     private val navScript: String by lazy {
         context.assets.open("nav_engine.js").bufferedReader().use { it.readText() }
@@ -93,8 +102,24 @@ class T9WebView @JvmOverloads constructor(
                 return !lower.startsWith("http://") && !lower.startsWith("https://") && !lower.startsWith("about:")
             }
 
+            override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+                if (newScale > 0.1f) {
+                    currentWebScale = newScale
+                    expectedWebScale = newScale
+                }
+            }
+
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 isEditingText = false
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val initial = if (activeZoomMode == ZoomMode.PAGE) {
+                    (activeZoomPercent / 100f) * density
+                } else {
+                    density
+                }
+                currentWebScale = initial
+                expectedWebScale = initial
+                pageFloorScale = initial
                 listener?.onEditingStateChanged(false)
                 listener?.onPageStarted(url)
             }
@@ -109,6 +134,7 @@ class T9WebView @JvmOverloads constructor(
                 injectNavEngine()
                 applyNightModeJs(nightModeEnabled)
                 applySingleColumnJs(singleColumnEnabled)
+                applyNativePageZoomIfNeeded()
                 listener?.onPageFinished(url, view.title.orEmpty())
             }
         }
@@ -151,21 +177,69 @@ class T9WebView @JvmOverloads constructor(
 
     fun applySettings(
         nightMode: Boolean,
-        textZoomPercent: Int,
+        zoomMode: ZoomMode,
+        zoomPercent: Int,
         uaMode: UserAgentMode,
         blockImages: Boolean,
         singleColumn: Boolean
     ) {
+        val prevZoomMode = activeZoomMode
+        val prevZoomPercent = activeZoomPercent
         nightModeEnabled = nightMode
         singleColumnEnabled = singleColumn
+        val clamped = zoomPercent.coerceIn(65, 160)
+        activeZoomMode = zoomMode
+        activeZoomPercent = clamped
+
         setBackgroundColor(if (nightMode) Color.parseColor("#121418") else Color.WHITE)
-        settings.textZoom = textZoomPercent.coerceIn(75, 160)
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        if (zoomMode == ZoomMode.PAGE) {
+            settings.textZoom = 100
+            val initialScale = if (clamped == 100) 0 else (clamped * density).toInt().coerceAtLeast(1)
+            setInitialScale(initialScale)
+        } else {
+            settings.textZoom = clamped
+            setInitialScale(0)
+        }
         settings.userAgentString = uaMode.uaString ?: defaultUserAgent
         settings.useWideViewPort = !singleColumn
         settings.loadsImagesAutomatically = !blockImages
         settings.blockNetworkImage = blockImages
         applyNightModeJs(nightMode)
         applySingleColumnJs(singleColumn)
+
+        val zoomChanged = (prevZoomMode != zoomMode) || (prevZoomPercent != clamped)
+        if (zoomChanged && !url.isNullOrBlank()) {
+            applyNativePageZoomIfNeeded()
+        }
+    }
+
+    /**
+     * Applies whole-page zoom natively through WebView.zoomBy / setInitialScale (zero JS overhead).
+     * When switching back to Text mode or 100%, restores native 1.0x scale cleanly.
+     */
+    private fun applyNativePageZoomIfNeeded() {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val targetScale = if (activeZoomMode == ZoomMode.PAGE) {
+            (activeZoomPercent / 100f) * density
+        } else {
+            density
+        }
+        // Chromium WebView.zoomBy cannot zoom out below the page's initial layout scale;
+        // when zooming below pageFloorScale, reload so native setInitialScale applies cleanly.
+        if (targetScale < pageFloorScale - 0.02f && !url.isNullOrBlank()) {
+            pageFloorScale = targetScale
+            expectedWebScale = targetScale
+            reload()
+            return
+        }
+        val base = expectedWebScale.coerceAtLeast(0.1f)
+        val factor = targetScale / base
+        if (kotlin.math.abs(factor - 1f) >= 0.02f) {
+            expectedWebScale = targetScale
+            zoomBy(factor.coerceIn(0.01f, 100f))
+            if (scrollX != 0) scrollTo(0, scrollY)
+        }
     }
 
     fun applyNightModeJs(enabled: Boolean) {

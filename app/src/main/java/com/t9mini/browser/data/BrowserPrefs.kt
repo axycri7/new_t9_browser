@@ -15,9 +15,14 @@ class BrowserPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_NIGHT_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_NIGHT_MODE, value).apply()
 
-    var textZoom: Int
-        get() = prefs.getInt(KEY_TEXT_ZOOM, 100)
-        set(value) = prefs.edit().putInt(KEY_TEXT_ZOOM, value.coerceIn(75, 160)).apply()
+    var zoomMode: ZoomMode
+        get() = ZoomMode.fromCode(prefs.getString(KEY_ZOOM_MODE, ZoomMode.TEXT.code))
+        set(value) = prefs.edit().putString(KEY_ZOOM_MODE, value.code).apply()
+
+    // Reuses legacy KEY_TEXT_ZOOM so existing user zoom preferences migrate seamlessly.
+    var zoomPercent: Int
+        get() = prefs.getInt(KEY_TEXT_ZOOM, 100).coerceIn(65, 160)
+        set(value) = prefs.edit().putInt(KEY_TEXT_ZOOM, value.coerceIn(65, 160)).apply()
 
     var userAgentMode: UserAgentMode
         get() = UserAgentMode.fromCode(prefs.getString(KEY_UA_MODE, UserAgentMode.MOBILE.code))
@@ -49,6 +54,7 @@ class BrowserPrefs(context: Context) {
     companion object {
         private const val KEY_NAV_MODE = "nav_mode"
         private const val KEY_NIGHT_MODE = "night_mode"
+        private const val KEY_ZOOM_MODE = "zoom_mode"
         private const val KEY_TEXT_ZOOM = "text_zoom"
         private const val KEY_UA_MODE = "ua_mode"
         private const val KEY_BLOCK_IMAGES = "block_images"
