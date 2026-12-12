@@ -13,6 +13,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
@@ -37,6 +38,7 @@ class OperaMenuOverlay @JvmOverloads constructor(
         @DrawableRes val iconRes: Int = 0
     )
 
+    private val menuScrollView = ScrollView(context)
     private val panel = LinearLayout(context)
     private val rowViews = ArrayList<LinearLayout>()
     private val sameKeyGuard = SameKeyGuard(windowMs = 240L)
@@ -56,12 +58,22 @@ class OperaMenuOverlay @JvmOverloads constructor(
         isFocusableInTouchMode = false
 
         panel.orientation = LinearLayout.VERTICAL
-        panel.setPadding(dp(1), dp(1), dp(1), dp(1))
+
+        menuScrollView.isFocusable = false
+        menuScrollView.isFocusableInTouchMode = false
+        menuScrollView.isVerticalScrollBarEnabled = true
+        menuScrollView.overScrollMode = View.OVER_SCROLL_NEVER
+        menuScrollView.setPadding(dp(1), dp(1), dp(1), dp(1))
+        menuScrollView.addView(
+            panel,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+        )
 
         val lp = LayoutParams(dp(194), LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START)
         lp.leftMargin = dp(2)
+        lp.topMargin = dp(2)
         lp.bottomMargin = dp(2)
-        addView(panel, lp)
+        addView(menuScrollView, lp)
     }
 
     fun show(menuItems: List<MenuItem>, night: Boolean, triggerKey: LogicalKey? = null) {
@@ -133,10 +145,11 @@ class OperaMenuOverlay @JvmOverloads constructor(
 
         val bg = ContextCompat.getColor(context, if (nightMode) R.color.chrome_bg_night else R.color.chrome_bg_light)
         val border = ContextCompat.getColor(context, R.color.focus_highlight)
-        panel.background = GradientDrawable().apply {
+        menuScrollView.background = GradientDrawable().apply {
             setColor(bg)
             setStroke(dp(1), border)
         }
+        menuScrollView.scrollTo(0, 0)
 
         val rowHeight = dp(25)
         val iconSize = dp(13)
@@ -220,8 +233,22 @@ class OperaMenuOverlay @JvmOverloads constructor(
             (row.getChildAt(2) as TextView).setTextColor(if (selected) Color.WHITE else normalFg)
             (row.getChildAt(3) as TextView).setTextColor(if (selected) Color.parseColor("#DCE7F8") else subFg)
         }
+
+        rowViews.getOrNull(selectedIndex)?.let { target ->
+            menuScrollView.post {
+                val top = target.top
+                val bottom = target.bottom
+                val svTop = menuScrollView.scrollY
+                val svBottom = svTop + menuScrollView.height - menuScrollView.paddingTop - menuScrollView.paddingBottom
+                if (top < svTop) {
+                    menuScrollView.smoothScrollTo(0, top)
+                } else if (bottom > svBottom) {
+                    menuScrollView.smoothScrollTo(0, bottom - (svBottom - svTop))
+                }
+            }
+        }
     }
 
     private fun dp(value: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+        UiMetrics.dpToPx(value, resources.displayMetrics.density)
 }

@@ -95,5 +95,5 @@ class ShortcutHintOverlay @JvmOverloads constructor(
     }
 
     private fun dp(value: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+        UiMetrics.dpToPx(value, resources.displayMetrics.density)
 }

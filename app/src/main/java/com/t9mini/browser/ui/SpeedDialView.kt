@@ -33,6 +33,8 @@ class SpeedDialView @JvmOverloads constructor(
     private var itemsBySlot: Map<Int, SpeedDialItem> = emptyMap()
     private var selectedSlot: Int = 1
     private var nightMode: Boolean = false
+    /** 0 = normal, 1 = compact (short/landscape tile < 66dp), 2 = ultra-compact (< 44dp). */
+    private var compactLevel: Int = 0
 
     var faviconManager: FaviconManager? = null
     var onOpenUrl: ((String) -> Unit)? = null
@@ -41,6 +43,7 @@ class SpeedDialView @JvmOverloads constructor(
     private data class TileHolder(
         val slot: Int,
         val container: FrameLayout,
+        val centerStack: LinearLayout,
         val accentStrip: View,
         val badge: TextView,
         val icon: ImageView,
@@ -147,7 +150,57 @@ class SpeedDialView @JvmOverloads constructor(
             FrameLayout.LayoutParams.MATCH_PARENT
         ))
 
-        return TileHolder(slot, box, accentStrip, badge, icon, label, sub)
+        return TileHolder(slot, box, centerStack, accentStrip, badge, icon, label, sub)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (h <= 0) return
+        val density = resources.displayMetrics.density.coerceAtLeast(0.5f)
+        val tileHeightDp = (h / 3f) / density
+        val nextLevel = when {
+            tileHeightDp < 44f -> 2
+            tileHeightDp < 66f -> 1
+            else -> 0
+        }
+        if (nextLevel != compactLevel) {
+            compactLevel = nextLevel
+            post {
+                applyCompactMetrics()
+                renderTiles()
+            }
+        }
+    }
+
+    private fun applyCompactMetrics() {
+        val iconSizePx = when (compactLevel) {
+            2 -> dp(14)
+            1 -> dp(18)
+            else -> dp(28)
+        }
+        val iconBottomMargin = when (compactLevel) {
+            2 -> dp(1)
+            1 -> dp(2)
+            else -> dp(4)
+        }
+        val labelSp = when (compactLevel) {
+            2 -> 10f
+            1 -> 11f
+            else -> 12f
+        }
+        val stackTopPad = if (compactLevel == 0) dp(5) else dp(3)
+        val stackBottomPad = if (compactLevel == 0) dp(2) else dp(1)
+
+        for (holder in tiles) {
+            holder.centerStack.setPadding(dp(2), stackTopPad, dp(2), stackBottomPad)
+            val lp = holder.icon.layoutParams as LayoutParams
+            lp.width = iconSizePx
+            lp.height = iconSizePx
+            lp.bottomMargin = iconBottomMargin
+            holder.icon.layoutParams = lp
+            holder.label.setTextSize(TypedValue.COMPLEX_UNIT_SP, labelSp)
+            holder.label.maxLines = if (compactLevel == 0) 2 else 1
+        }
     }
 
     fun setItems(items: List<SpeedDialItem>) {
@@ -251,13 +304,19 @@ class SpeedDialView @JvmOverloads constructor(
                 }
                 holder.label.text = item.title
                 UiTypography.applyCompactHeadingWeight(holder.label, item.title)
-                holder.sub.text = com.t9mini.browser.util.UrlNormalizer.displayHost(item.url)
+                if (compactLevel == 0) {
+                    holder.sub.visibility = View.VISIBLE
+                    holder.sub.text = com.t9mini.browser.util.UrlNormalizer.displayHost(item.url)
+                } else {
+                    holder.sub.visibility = View.GONE
+                }
                 holder.label.setTextColor(if (isSelected) Color.WHITE else tileText)
                 holder.sub.setTextColor(if (isSelected) Color.parseColor("#D8E6FA") else subColor)
             } else {
                 holder.accentStrip.visibility = View.INVISIBLE
                 holder.icon.visibility = View.GONE
                 holder.label.text = "+"
+                holder.sub.visibility = if (compactLevel < 2) View.VISIBLE else View.GONE
                 holder.sub.text = "Empty"
                 holder.label.setTextColor(if (isSelected) Color.WHITE else subColor)
                 holder.sub.setTextColor(if (isSelected) Color.parseColor("#D8E6FA") else subColor)
@@ -271,7 +330,7 @@ class SpeedDialView @JvmOverloads constructor(
     }
 
     private fun dp(value: Int): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+        UiMetrics.dpToPx(value, resources.displayMetrics.density)
 
     companion object {
         private val TILE_ACCENTS = intArrayOf(
