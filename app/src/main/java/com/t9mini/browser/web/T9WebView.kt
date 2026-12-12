@@ -32,6 +32,7 @@ class T9WebView @JvmOverloads constructor(
         fun onProgressChanged(progress: Int)
         fun onTitleChanged(title: String)
         fun onFaviconReceived(url: String, icon: Bitmap)
+        fun onTouchIconUrlReceived(pageUrl: String, iconUrl: String)
         fun onEditingStateChanged(editing: Boolean)
         fun onFindMatches(activeOrdinal: Int, totalMatches: Int)
         fun onScrollChanged(scrollY: Int, oldScrollY: Int)
@@ -125,6 +126,13 @@ class T9WebView @JvmOverloads constructor(
                 val url = view.url
                 if (icon != null && !url.isNullOrBlank()) {
                     listener?.onFaviconReceived(url, icon)
+                }
+            }
+
+            override fun onReceivedTouchIconUrl(view: WebView, url: String?, precomposed: Boolean) {
+                val pageUrl = view.url
+                if (!url.isNullOrBlank() && !pageUrl.isNullOrBlank()) {
+                    listener?.onTouchIconUrlReceived(pageUrl, url)
                 }
             }
         }

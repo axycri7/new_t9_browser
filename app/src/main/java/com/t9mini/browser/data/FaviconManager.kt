@@ -21,21 +21,23 @@ import java.util.concurrent.Executors
 /**
  * Lightweight, zero-dependency Favicon manager tailored for low-RAM T9 devices:
  * - Deduplication: normalized host key (strips `www.`), plus in-flight request coalescing & negative cache.
- * - Downsampling: strict 32x32px cap (~4 KB/icon in RAM) with two-pass `inSampleSize` decoding.
- * - Caching: L1 LruCache (256 KB RAM) + L2 disk PNG cache (`cacheDir/favicons`, max 120 files).
- * - Passive capture: stores Chromium-decoded icons from `WebChromeClient.onReceivedIcon` (supports SVG/ICO/WebP)
- *   and falls back to `/favicon.ico` HTTP fetch with strict 128 KB response cap.
+ * - Downsampling: up to 96x96px crisp icons (for 28dp Speed Dial tiles & 24dp two-line list rows)
+ *   using two-pass `inSampleSize` decoding without upscaling smaller icons.
+ * - Caching: L1 LruCache (768 KB RAM) + L2 disk PNG cache (`cacheDir/favicons_v2`, max 120 files).
+ * - Multi-source HD capture: stores Chromium-decoded icons (`onReceivedIcon`) & high-res touch icons
+ *   (`onReceivedTouchIconUrl`), and prefers `/apple-touch-icon.png` before `/favicon.ico` on cold fetch.
  */
 class FaviconManager(context: Context) {
 
-    private val diskDir = File(context.applicationContext.cacheDir, "favicons").apply { mkdirs() }
+    private val legacyDiskDir = File(context.applicationContext.cacheDir, "favicons")
+    private val diskDir = File(context.applicationContext.cacheDir, "favicons_v2").apply { mkdirs() }
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newFixedThreadPool(2) { r ->
+    private val ioExecutor = Executors.newFixedThreadPool(4) { r ->
         Thread(r, "t9-favicon").apply { isDaemon = true }
     }
 
-    // L1 memory cache: 256 KB (~60 downsampled 32x32 ARGB_8888 icons)
-    private val memCache = object : LruCache<String, Bitmap>(256 * 1024) {
+    // L1 memory cache: 768 KB (holds ~20..80 icons depending on native 32px..96px resolution)
+    private val memCache = object : LruCache<String, Bitmap>(768 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
 
@@ -43,21 +45,63 @@ class FaviconManager(context: Context) {
     private val inFlightLock = Any()
     private val inFlightCallbacks = HashMap<String, MutableList<(Bitmap?) -> Unit>>()
     private val negativeCache = HashSet<String>()
+    private val fetchedTouchUrls = HashSet<String>()
+
+    init {
+        if (legacyDiskDir.exists()) {
+            ioExecutor.execute { legacyDiskDir.deleteRecursively() }
+        }
+    }
 
     /**
      * Passively caches a favicon delivered by Chromium WebView's `onReceivedIcon`.
-     * Downsamples immediately to <= 32x32px and persists asynchronously to L2 disk cache.
+     * Preserves higher-resolution icons already cached for the same host.
      */
     fun cacheFromWebView(url: String, rawBitmap: Bitmap?) {
         if (rawBitmap == null || rawBitmap.isRecycled) return
         val host = normalizeHost(url) ?: return
         val scaled = downsampleBitmap(rawBitmap, TARGET_PX)
+        val existing = memCache.get(host)?.takeIf { !it.isRecycled }
+        if (!shouldUpgradeIcon(existing?.width ?: 0, existing?.height ?: 0, scaled.width, scaled.height)) {
+            if (scaled !== rawBitmap) scaled.recycle()
+            return
+        }
         memCache.put(host, scaled)
         synchronized(inFlightLock) {
             negativeCache.remove(host)
         }
         ioExecutor.execute {
             writeToDisk(host, scaled)
+        }
+    }
+
+    /**
+     * Asynchronously fetches a site-declared high-resolution touch icon (`onReceivedTouchIconUrl`)
+     * and upgrades the cached icon if it is sharper than the currently cached bitmap.
+     */
+    fun cacheTouchIconUrl(pageUrl: String, touchIconUrl: String, onUpgraded: (() -> Unit)? = null) {
+        val host = normalizeHost(pageUrl) ?: return
+        val resolvedUrl = resolveIconUrl(pageUrl, touchIconUrl) ?: return
+        val key = "$host|$resolvedUrl"
+        synchronized(inFlightLock) {
+            if (!fetchedTouchUrls.add(key)) return
+        }
+        ioExecutor.execute {
+            val bytes = downloadBounded(resolvedUrl) ?: return@execute
+            val decoded = decodeDownsampledBytes(bytes, TARGET_PX) ?: return@execute
+            val existing = memCache.get(host)?.takeIf { !it.isRecycled } ?: readFromDisk(host)
+            if (!shouldUpgradeIcon(existing?.width ?: 0, existing?.height ?: 0, decoded.width, decoded.height)) {
+                decoded.recycle()
+                return@execute
+            }
+            memCache.put(host, decoded)
+            synchronized(inFlightLock) {
+                negativeCache.remove(host)
+            }
+            writeToDisk(host, decoded)
+            if (onUpgraded != null) {
+                mainHandler.post { onUpgraded() }
+            }
         }
     }
 
@@ -198,12 +242,7 @@ class FaviconManager(context: Context) {
     }
 
     private fun fetchFromNetwork(originalUrl: String, host: String): Bitmap? {
-        val scheme = if (originalUrl.startsWith("http://", ignoreCase = true)) "http" else "https"
-        val candidates = listOf(
-            "$scheme://$host/favicon.ico",
-            "$scheme://www.$host/favicon.ico"
-        ).distinct()
-
+        val candidates = buildCandidateUrls(originalUrl, host)
         for (faviconUrl in candidates) {
             val bytes = downloadBounded(faviconUrl) ?: continue
             val decoded = decodeDownsampledBytes(bytes, TARGET_PX)
@@ -246,12 +285,59 @@ class FaviconManager(context: Context) {
     }
 
     companion object {
-        const val TARGET_PX = 32
+        const val TARGET_PX = 96
         private const val MAX_DISK_FILES = 120
-        private const val MAX_DOWNLOAD_BYTES = 128 * 1024 // 128 KB safety cap
+        private const val MAX_DOWNLOAD_BYTES = 256 * 1024 // 256 KB safety cap for HD touch icons
 
         /**
-         * Normalizes any HTTP(S) URL to a deduplicated host key (lowercase, strips leading `www.`).
+         * Prefers crisp high-res `/apple-touch-icon.png` before `/favicon.ico`.
+         * Only adds `www.` fallback for apex domains (single dot) to avoid wasted DNS lookups.
+         */
+        fun buildCandidateUrls(originalUrl: String, host: String): List<String> {
+            val scheme = if (originalUrl.startsWith("http://", ignoreCase = true)) "http" else "https"
+            val list = ArrayList<String>(4)
+            list.add("$scheme://$host/apple-touch-icon.png")
+            list.add("$scheme://$host/favicon.ico")
+            if (host.count { it == '.' } == 1) {
+                list.add("$scheme://www.$host/apple-touch-icon.png")
+                list.add("$scheme://www.$host/favicon.ico")
+            }
+            return list.distinct()
+        }
+
+        /**
+         * Allows upgrading an icon when none is cached or the incoming bitmap is at least as sharp.
+         */
+        fun shouldUpgradeIcon(existingW: Int, existingH: Int, newW: Int, newH: Int): Boolean {
+            if (newW <= 0 || newH <= 0) return false
+            val existingMax = maxOf(existingW, existingH)
+            if (existingMax <= 0) return true
+            val newMax = maxOf(newW, newH)
+            return newMax >= existingMax
+        }
+
+        /**
+         * Resolves relative or protocol-relative touch icon URLs against [pageUrl].
+         */
+        fun resolveIconUrl(pageUrl: String, iconUrl: String): String? {
+            if (iconUrl.isBlank()) return null
+            return try {
+                val resolved = URL(URL(pageUrl), iconUrl.trim()).toString()
+                if (resolved.startsWith("http://", ignoreCase = true) ||
+                    resolved.startsWith("https://", ignoreCase = true)
+                ) {
+                    resolved
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * Normalizes any HTTP(S) URL to a deduplicated host key (lowercase, strips leading `www.`/`m.`
+         * and Wikipedia-style `.m.` mobile segments so mobile redirects share one cached icon).
          */
         fun normalizeHost(url: String?): String? {
             if (url.isNullOrBlank()) return null
@@ -262,8 +348,13 @@ class FaviconManager(context: Context) {
                 return null
             }
             return try {
-                val host = URI(trimmed).host?.lowercase()?.trimEnd('.') ?: return null
-                if (host.isBlank()) null else host.removePrefix("www.")
+                val raw = URI(trimmed).host?.lowercase()?.trimEnd('.') ?: return null
+                if (raw.isBlank()) return null
+                val stripped = raw
+                    .removePrefix("www.")
+                    .removePrefix("m.")
+                    .replace(".m.", ".")
+                if (stripped.isBlank()) null else stripped
             } catch (_: Exception) {
                 null
             }

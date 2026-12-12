@@ -425,6 +425,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onTouchIconUrlReceived(pageUrl: String, iconUrl: String) {
+                faviconManager.cacheTouchIconUrl(pageUrl, iconUrl) {
+                    if (speedDialView.visibility == View.VISIBLE) {
+                        speedDialView.refreshFavicons()
+                    }
+                }
+            }
+
             override fun onEditingStateChanged(editing: Boolean) {
                 if (wv == activeTab()?.webView) {
                     updateSoftkeyLabels()

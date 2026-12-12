@@ -191,12 +191,14 @@ class ListOverlayView @JvmOverloads constructor(
         emptyView.visibility = View.GONE
 
         val subFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
-        val iconSize = dp(14)
+        val iconSlotSize = dp(24)
 
         items.forEachIndexed { idx, item ->
+            val hasSubtitle = item.subtitle.isNotEmpty()
             val row = LinearLayout(context)
-            row.orientation = VERTICAL
-            val padV = if (item.subtitle.isEmpty()) dp(4) else dp(2)
+            row.orientation = HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            val padV = if (hasSubtitle) dp(3) else dp(4)
             row.setPadding(dp(4), padV, dp(4), padV)
             row.setOnClickListener {
                 selectedIndex = idx
@@ -207,22 +209,26 @@ class ListOverlayView @JvmOverloads constructor(
             row.isFocusable = false
             row.isFocusableInTouchMode = false
 
-            val topLine = LinearLayout(context)
-            topLine.orientation = HORIZONTAL
-            topLine.gravity = Gravity.CENTER_VERTICAL
-
             val num = TextView(context)
             num.text = if (idx < 9) "${idx + 1}." else "•"
             num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             num.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             num.includeFontPadding = false
+            num.minWidth = dp(15)
             num.setPadding(0, 0, dp(3), 0)
-            topLine.addView(num, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+            row.addView(num, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
 
             val hasIconSlot = item.faviconUrl.isNotEmpty() || item.fallbackIconRes != 0
             val iconView: ImageView? = if (hasIconSlot) {
                 ImageView(context).apply {
                     scaleType = ImageView.ScaleType.FIT_CENTER
+                    // Two-line rows (Tabs/Bookmarks/History/Downloads) use the full 24dp height;
+                    // single-line action rows (e.g. New Tab) inset to 18dp inside the same 24dp column
+                    // so titles align vertically down the list.
+                    if (!hasSubtitle) {
+                        val inset = dp(3)
+                        setPadding(inset, inset, inset, inset)
+                    }
                     val fallback = if (item.fallbackIconRes != 0) item.fallbackIconRes else R.drawable.ic_globe
                     if (item.faviconUrl.isNotEmpty() && faviconManager != null) {
                         faviconManager?.bind(this, item.faviconUrl, fallback, subFg)
@@ -230,13 +236,20 @@ class ListOverlayView @JvmOverloads constructor(
                         setImageResource(fallback)
                         setColorFilter(subFg, PorterDuff.Mode.SRC_IN)
                     }
-                    topLine.addView(this, LayoutParams(iconSize, iconSize).apply {
-                        rightMargin = dp(4)
+                    row.addView(this, LayoutParams(iconSlotSize, iconSlotSize).apply {
+                        rightMargin = dp(5)
                     })
                 }
             } else {
                 null
             }
+
+            val textCol = LinearLayout(context)
+            textCol.orientation = VERTICAL
+
+            val topLine = LinearLayout(context)
+            topLine.orientation = HORIZONTAL
+            topLine.gravity = Gravity.CENTER_VERTICAL
 
             val title = TextView(context)
             title.text = item.title
@@ -260,22 +273,23 @@ class ListOverlayView @JvmOverloads constructor(
                 null
             }
 
-            row.addView(topLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            textCol.addView(topLine, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-            val sub: TextView? = if (item.subtitle.isNotEmpty()) {
+            val sub: TextView? = if (hasSubtitle) {
                 TextView(context).apply {
                     text = item.subtitle
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                     includeFontPadding = false
                     isSingleLine = true
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(if (hasIconSlot) dp(30) else dp(14), dp(1), 0, 0)
-                    row.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+                    setPadding(0, dp(1), 0, 0)
+                    textCol.addView(this, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
                 }
             } else {
                 null
             }
 
+            row.addView(textCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             listContainer.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
             rowBindings.add(RowBinding(row, num, iconView, title, valueRight, sub, item))
         }
@@ -298,8 +312,8 @@ class ListOverlayView @JvmOverloads constructor(
             b.title.setTextColor(if (selected) Color.WHITE else fg)
             b.valueRight?.setTextColor(if (selected) Color.parseColor("#FFE0A3") else accent)
             b.subtitle?.setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
-            // Only tint static vector fallback icons (never tint real decoded favicon bitmaps)
-            if (b.icon != null && b.item.faviconUrl.isEmpty()) {
+            // Only tint vector fallback icons (never tint real decoded BitmapDrawable favicons)
+            if (b.icon != null && b.icon.drawable !is android.graphics.drawable.BitmapDrawable) {
                 b.icon.setColorFilter(if (selected) Color.WHITE else subFg, PorterDuff.Mode.SRC_IN)
             }
         }

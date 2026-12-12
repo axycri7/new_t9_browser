@@ -115,12 +115,12 @@ class SpeedDialView @JvmOverloads constructor(
         val centerStack = LinearLayout(context)
         centerStack.orientation = VERTICAL
         centerStack.gravity = Gravity.CENTER
-        centerStack.setPadding(dp(1), dp(8), dp(1), dp(1))
+        centerStack.setPadding(dp(2), dp(5), dp(2), dp(2))
 
         val icon = ImageView(context)
         icon.scaleType = ImageView.ScaleType.FIT_CENTER
-        val iconLp = LayoutParams(dp(16), dp(16)).apply {
-            bottomMargin = dp(2)
+        val iconLp = LayoutParams(dp(28), dp(28)).apply {
+            bottomMargin = dp(4)
         }
 
         val label = TextView(context)

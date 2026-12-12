@@ -230,8 +230,9 @@ class UrlInputOverlay @JvmOverloads constructor(
         suggestions.forEachIndexed { idx, (title, url) ->
             val selected = idx == selectedSuggestion
             val row = LinearLayout(context)
-            row.orientation = VERTICAL
-            row.setPadding(dp(4), dp(2), dp(4), dp(2))
+            row.orientation = HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(4), dp(3), dp(4), dp(3))
             row.setBackgroundColor(if (selected) selBg else tileBg)
             row.setOnClickListener {
                 hide()
@@ -240,10 +241,6 @@ class UrlInputOverlay @JvmOverloads constructor(
             row.isFocusable = false
             row.isFocusableInTouchMode = false
 
-            val topLine = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
             val icon = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 faviconManager?.bind(
@@ -254,7 +251,9 @@ class UrlInputOverlay @JvmOverloads constructor(
                     cacheOnly = true
                 )
             }
-            topLine.addView(icon, LayoutParams(dp(13), dp(13)).apply { rightMargin = dp(4) })
+            row.addView(icon, LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(5) })
+
+            val textCol = LinearLayout(context).apply { orientation = VERTICAL }
 
             val t = TextView(context)
             t.text = title
@@ -264,7 +263,7 @@ class UrlInputOverlay @JvmOverloads constructor(
             t.setTextColor(if (selected) Color.WHITE else fg)
             t.isSingleLine = true
             t.ellipsize = TextUtils.TruncateAt.END
-            topLine.addView(t, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            textCol.addView(t, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
             val u = TextView(context)
             u.text = url
@@ -273,10 +272,10 @@ class UrlInputOverlay @JvmOverloads constructor(
             u.setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
             u.isSingleLine = true
             u.ellipsize = TextUtils.TruncateAt.END
-            u.setPadding(dp(17), dp(1), 0, 0)
+            u.setPadding(0, dp(1), 0, 0)
+            textCol.addView(u, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
-            row.addView(topLine)
-            row.addView(u)
+            row.addView(textCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
             val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             lp.bottomMargin = dp(2)
             suggestionsBox.addView(row, lp)
