@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">T9Mini</string>
+    <string name="softkey_menu">Menu</string>
+    <string name="softkey_select">Select</string>
+    <string name="softkey_open">Open</string>
+    <string name="softkey_input">Input</string>
+    <string name="softkey_back">Back</string>
+    <string name="softkey_close">Close</string>
+    <string name="softkey_cancel">Cancel</string>
+    <string name="softkey_ok">OK</string>
+    <string name="softkey_options">Options</string>
+    <string name="softkey_exit">Exit</string>
+    <string name="speed_dial_title">Speed Dial</string>
+    <string name="url_hint">Enter address or search…</string>
+    <string name="find_hint">Find in page…</string>
+</resources>

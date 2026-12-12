@@ -1,0 +1,14 @@
+<resources>
+    <!-- Tailored for 480x854 px / sw225dp (~225x400dp viewport) -->
+    <dimen name="top_bar_height">24dp</dimen>
+    <dimen name="softkey_bar_height">24dp</dimen>
+    <dimen name="find_bar_height">24dp</dimen>
+    <dimen name="progress_height">2dp</dimen>
+    <dimen name="compact_row_height">24dp</dimen>
+    <dimen name="compact_padding_h">4dp</dimen>
+    <dimen name="compact_padding_v">2dp</dimen>
+    <dimen name="text_chrome">11sp</dimen>
+    <dimen name="text_chrome_small">10sp</dimen>
+    <dimen name="text_list">11sp</dimen>
+    <dimen name="text_list_sub">9sp</dimen>
+</resources>

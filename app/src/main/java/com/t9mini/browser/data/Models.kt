@@ -1,0 +1,54 @@
+package com.t9mini.browser.data
+
+enum class NavMode(val code: String, val badge: String, val label: String) {
+    POINTER("pointer", "PTR", "Virtual Pointer"),
+    FOCUS("focus", "FOC", "Focus Jump");
+
+    companion object {
+        fun fromCode(code: String?): NavMode =
+            entries.firstOrNull { it.code == code } ?: POINTER
+    }
+}
+
+enum class UserAgentMode(val code: String, val label: String, val uaString: String?) {
+    MOBILE(
+        "mobile",
+        "Mobile (Default)",
+        null
+    ),
+    DESKTOP(
+        "desktop",
+        "Desktop",
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    OPERA_MINI(
+        "opera_mini",
+        "Opera Mini Classic",
+        "Opera/9.80 (J2ME/MIDP; Opera Mini/8.0.35158/37.8069; U; en) Presto/2.12.423 Version/12.16"
+    );
+
+    companion object {
+        fun fromCode(code: String?): UserAgentMode =
+            entries.firstOrNull { it.code == code } ?: MOBILE
+    }
+}
+
+data class SpeedDialItem(
+    val slot: Int, // 1..9
+    val title: String,
+    val url: String
+)
+
+data class BookmarkItem(
+    val id: Long,
+    val title: String,
+    val url: String,
+    val createdAt: Long
+)
+
+data class HistoryItem(
+    val id: Long,
+    val title: String,
+    val url: String,
+    val visitedAt: Long
+)

@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.T9Mini" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/content_bg_light</item>
+        <item name="android:statusBarColor">@color/chrome_border_light</item>
+        <item name="android:navigationBarColor">@color/chrome_border_light</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="colorAccent">@color/progress_accent</item>
+    </style>
+</resources>

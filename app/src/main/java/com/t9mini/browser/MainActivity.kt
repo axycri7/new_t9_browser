@@ -1,0 +1,776 @@
+package com.t9mini.browser
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import com.t9mini.browser.data.BrowserDatabaseHelper
+import com.t9mini.browser.data.BrowserPrefs
+import com.t9mini.browser.data.NavMode
+import com.t9mini.browser.data.SpeedDialItem
+import com.t9mini.browser.data.UserAgentMode
+import com.t9mini.browser.input.KeyMapConfig
+import com.t9mini.browser.input.KeyMapConfig.LogicalKey
+import com.t9mini.browser.input.ShortcutChordController
+import com.t9mini.browser.tabs.BrowserTab
+import com.t9mini.browser.tabs.TabManager
+import com.t9mini.browser.ui.AddressBarView
+import com.t9mini.browser.ui.FindInPageBarView
+import com.t9mini.browser.ui.ListOverlayView
+import com.t9mini.browser.ui.OperaMenuOverlay
+import com.t9mini.browser.ui.SoftkeyBarView
+import com.t9mini.browser.ui.SpeedDialView
+import com.t9mini.browser.ui.UrlInputOverlay
+import com.t9mini.browser.util.UrlNormalizer
+import com.t9mini.browser.web.PointerOverlayView
+import com.t9mini.browser.web.T9WebView
+import com.t9mini.browser.web.WebNavigationController
+
+/**
+ * Main compact browser shell recreating Opera Mini 8 for Java on non-touch T9 Android phones.
+ * Engineered for 480x854 px / sw225dp (~225x400dp viewport).
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var prefs: BrowserPrefs
+    private lateinit var db: BrowserDatabaseHelper
+    private lateinit var tabManager: TabManager
+    private lateinit var chordController: ShortcutChordController
+    private lateinit var navController: WebNavigationController
+
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var addressBar: AddressBarView
+    private lateinit var contentHost: FrameLayout
+    private lateinit var webContainer: FrameLayout
+    private lateinit var pointerOverlay: PointerOverlayView
+    private lateinit var speedDialView: SpeedDialView
+    private lateinit var listOverlay: ListOverlayView
+    private lateinit var urlInputOverlay: UrlInputOverlay
+    private lateinit var menuOverlay: OperaMenuOverlay
+    private lateinit var findBar: FindInPageBarView
+    private lateinit var softkeyBar: SoftkeyBarView
+
+    private var editingSpeedDialSlot: Int = -1
+    private var lastBackPressMs: Long = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        prefs = BrowserPrefs(this)
+        db = BrowserDatabaseHelper(this)
+        chordController = ShortcutChordController()
+
+        buildViewHierarchy()
+        initControllers()
+        applyGlobalThemeAndSettings()
+
+        val initialUrl = intent?.dataString
+        tabManager.createTab(initialUrl)
+        syncActiveTabUi()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val url = intent.dataString
+        if (!url.isNullOrBlank()) {
+            tabManager.createTab(url)
+            syncActiveTabUi()
+        }
+    }
+
+    override fun onDestroy() {
+        tabManager.destroyAll()
+        db.close()
+        super.onDestroy()
+    }
+
+    private fun buildViewHierarchy() {
+        rootLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        addressBar = AddressBarView(this).apply {
+            onAddressClick = { openUrlInput() }
+            onTabsClick = { openTabSwitcher() }
+        }
+        rootLayout.addView(addressBar)
+
+        contentHost = FrameLayout(this)
+        webContainer = FrameLayout(this)
+        pointerOverlay = PointerOverlayView(this)
+        speedDialView = SpeedDialView(this)
+        listOverlay = ListOverlayView(this)
+        urlInputOverlay = UrlInputOverlay(this)
+        menuOverlay = OperaMenuOverlay(this)
+
+        contentHost.addView(webContainer, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        contentHost.addView(pointerOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        contentHost.addView(speedDialView, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        contentHost.addView(listOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        contentHost.addView(urlInputOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        contentHost.addView(menuOverlay, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        rootLayout.addView(contentHost, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        findBar = FindInPageBarView(this)
+        rootLayout.addView(findBar)
+
+        softkeyBar = SoftkeyBarView(this).apply {
+            onLeftClick = { dispatchLogicalKey(LogicalKey.LEFT_SOFTKEY, KeyEvent.ACTION_DOWN) }
+            onCenterClick = { dispatchLogicalKey(LogicalKey.CENTER, KeyEvent.ACTION_DOWN) }
+            onRightClick = { dispatchLogicalKey(LogicalKey.RIGHT_SOFTKEY, KeyEvent.ACTION_DOWN) }
+        }
+        rootLayout.addView(softkeyBar)
+
+        setContentView(rootLayout)
+    }
+
+    private fun initControllers() {
+        tabManager = TabManager(this) { ctx ->
+            T9WebView(ctx).apply {
+                applySettings(prefs.nightMode, prefs.textZoom, prefs.userAgentMode, prefs.blockImages)
+                listener = createWebViewListener(this)
+            }
+        }
+
+        navController = WebNavigationController(pointerOverlay) { centerLabel ->
+            if (!isAnyOverlayShowing() && activeTabIsWeb()) {
+                softkeyBar.setCenterLabel(centerLabel)
+            }
+        }
+        navController.setMode(prefs.navMode)
+        navController.pageScrollKeysEnabled = prefs.pageScrollKeys
+
+        speedDialView.setItems(db.getSpeedDialItems())
+        speedDialView.onOpenUrl = { url -> loadUrlInActiveTab(url) }
+        speedDialView.onEditSlot = { slot, existing -> openSpeedDialEditor(slot, existing) }
+
+        menuOverlay.onSelect = { item -> handleMenuSelection(item.id) }
+        menuOverlay.onDismiss = { updateSoftkeyLabels() }
+
+        listOverlay.onDismiss = { updateSoftkeyLabels() }
+
+        urlInputOverlay.onQuerySuggestions = { q -> db.searchSuggestions(q) }
+        urlInputOverlay.onSubmitUrl = { raw ->
+            if (editingSpeedDialSlot in 1..9) {
+                val slot = editingSpeedDialSlot
+                editingSpeedDialSlot = -1
+                if (raw.isBlank()) {
+                    db.deleteSpeedDial(slot)
+                } else {
+                    val normalized = UrlNormalizer.normalize(raw)
+                    db.upsertSpeedDial(slot, UrlNormalizer.displayHost(normalized), normalized)
+                }
+                speedDialView.setItems(db.getSpeedDialItems())
+            } else {
+                loadUrlInActiveTab(UrlNormalizer.normalize(raw))
+            }
+        }
+        urlInputOverlay.onDismiss = {
+            editingSpeedDialSlot = -1
+            updateSoftkeyLabels()
+        }
+
+        findBar.onQueryChanged = { query ->
+            activeTab()?.webView?.findAllAsync(query)
+        }
+        findBar.onFindNext = { forward ->
+            activeTab()?.webView?.findNext(forward)
+        }
+        findBar.onClose = {
+            activeTab()?.webView?.clearMatches()
+            updateSoftkeyLabels()
+        }
+    }
+
+    private fun createWebViewListener(wv: T9WebView): T9WebView.Listener {
+        return object : T9WebView.Listener {
+            override fun onPageStarted(url: String) {
+                val tab = tabForWebView(wv) ?: return
+                tab.isSpeedDial = false
+                tab.isLoading = true
+                tab.url = url
+                tab.progress = 10
+                if (tab == activeTab()) syncAddressBar(tab)
+            }
+
+            override fun onPageFinished(url: String, title: String) {
+                val tab = tabForWebView(wv) ?: return
+                tab.isLoading = false
+                tab.url = url
+                if (title.isNotBlank()) tab.title = title
+                tab.progress = 100
+                db.recordHistory(tab.title, url)
+                if (tab == activeTab()) {
+                    syncAddressBar(tab)
+                    addressBar.setProgress(0)
+                }
+            }
+
+            override fun onProgressChanged(progress: Int) {
+                val tab = tabForWebView(wv) ?: return
+                tab.progress = progress
+                if (tab == activeTab()) addressBar.setProgress(progress)
+            }
+
+            override fun onTitleChanged(title: String) {
+                val tab = tabForWebView(wv) ?: return
+                if (title.isNotBlank()) tab.title = title
+                if (tab == activeTab()) syncAddressBar(tab)
+            }
+
+            override fun onEditingStateChanged(editing: Boolean) {
+                if (wv == activeTab()?.webView) {
+                    updateSoftkeyLabels()
+                }
+            }
+
+            override fun onFindMatches(activeOrdinal: Int, totalMatches: Int) {
+                if (wv == activeTab()?.webView && findBar.isShowing()) {
+                    findBar.setMatchCount(activeOrdinal, totalMatches)
+                }
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val logical = KeyMapConfig.mapKeyCode(event.keyCode)
+        if (logical != LogicalKey.OTHER) {
+            if (dispatchLogicalKey(logical, event.action)) {
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun dispatchLogicalKey(key: LogicalKey, action: Int): Boolean {
+        // 1. URL input overlay active: let typing flow to EditText, handle nav/submit/cancel
+        if (urlInputOverlay.isShowing()) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                return urlInputOverlay.handleKeyDown(key)
+            }
+            return key == LogicalKey.RIGHT_SOFTKEY || key == LogicalKey.LEFT_SOFTKEY
+        }
+
+        // 2. Find-in-page bar active
+        if (findBar.isShowing()) {
+            if (action == KeyEvent.ACTION_DOWN) {
+                when (key) {
+                    LogicalKey.RIGHT_SOFTKEY -> {
+                        findBar.close()
+                        return true
+                    }
+                    LogicalKey.UP -> {
+                        activeTab()?.webView?.findNext(false)
+                        return true
+                    }
+                    LogicalKey.DOWN, LogicalKey.CENTER -> {
+                        activeTab()?.webView?.findNext(true)
+                        return true
+                    }
+                    else -> return false
+                }
+            }
+            return false
+        }
+
+        // 3. Popup menu active
+        if (menuOverlay.isShowing()) {
+            return if (action == KeyEvent.ACTION_DOWN) menuOverlay.handleKeyDown(key) else true
+        }
+
+        // 4. Fullscreen list overlay active (Bookmarks / History / Tabs / Settings)
+        if (listOverlay.isShowing()) {
+            return if (action == KeyEvent.ACTION_DOWN) listOverlay.handleKeyDown(key) else true
+        }
+
+        // 5. Text input focused inside WebView: only intercept right softkey (Back to blur)
+        val isEditingWebInput = activeTabIsWeb() && (activeTab()?.webView?.isEditingText == true)
+        if (isEditingWebInput) {
+            if (action == KeyEvent.ACTION_DOWN && key == LogicalKey.RIGHT_SOFTKEY) {
+                activeTab()?.webView?.evaluateJavascript(
+                    "if (document.activeElement) document.activeElement.blur();",
+                    null
+                )
+                return true
+            }
+            return false
+        }
+
+        // 6. Global Opera Mini '#' and '*' chord shortcuts
+        if (action == KeyEvent.ACTION_DOWN) {
+            when (val res = chordController.onKeyDown(key, isTextInputActive = false)) {
+                is ShortcutChordController.Result.WaitingForSecondKey -> {
+                    val hint = if (res.prefix == ShortcutChordController.Prefix.POUND) "#_" else "*_"
+                    addressBar.setChordHint(hint)
+                    return true
+                }
+                is ShortcutChordController.Result.Triggered -> {
+                    addressBar.setChordHint(null)
+                    addressBar.setModeIndicator(prefs.navMode.badge)
+                    executeChordAction(res.action)
+                    return true
+                }
+                ShortcutChordController.Result.Cancelled -> {
+                    addressBar.setChordHint(null)
+                    addressBar.setModeIndicator(prefs.navMode.badge)
+                    return true
+                }
+                ShortcutChordController.Result.NotConsumed -> Unit
+            }
+        } else if (action == KeyEvent.ACTION_UP && (key == LogicalKey.POUND || key == LogicalKey.STAR)) {
+            return true
+        }
+
+        // 7. Softkeys on main browser screen
+        if (action == KeyEvent.ACTION_DOWN) {
+            if (key == LogicalKey.LEFT_SOFTKEY) {
+                openMainMenu()
+                return true
+            }
+            if (key == LogicalKey.RIGHT_SOFTKEY) {
+                handleBackNavigation()
+                return true
+            }
+        } else if (key == LogicalKey.LEFT_SOFTKEY || key == LogicalKey.RIGHT_SOFTKEY) {
+            return true
+        }
+
+        // 8. Speed Dial grid navigation
+        val tab = activeTab() ?: return false
+        if (tab.isSpeedDial) {
+            return if (action == KeyEvent.ACTION_DOWN) speedDialView.handleKeyDown(key) else true
+        }
+
+        // 9. WebView dual-mode navigation (Virtual Pointer / Focus Jump)
+        return navController.handleKeyEvent(key, action)
+    }
+
+    private fun executeChordAction(action: ShortcutChordController.Action) {
+        when (action) {
+            ShortcutChordController.Action.OPEN_ADDRESS_BAR -> openUrlInput()
+            ShortcutChordController.Action.OPEN_BOOKMARKS -> openBookmarks()
+            ShortcutChordController.Action.OPEN_FIND_IN_PAGE -> openFindInPage()
+            ShortcutChordController.Action.GO_SPEED_DIAL -> goSpeedDialInActiveTab()
+            ShortcutChordController.Action.OPEN_HISTORY -> openHistory()
+            ShortcutChordController.Action.SHOW_PAGE_INFO -> showPageInfo()
+            ShortcutChordController.Action.OPEN_SETTINGS -> openSettings()
+            ShortcutChordController.Action.TOGGLE_NAV_MODE -> toggleNavMode()
+            ShortcutChordController.Action.TOGGLE_NIGHT_MODE -> toggleNightMode()
+            ShortcutChordController.Action.RELOAD_OR_STOP -> reloadOrStopActiveTab()
+            ShortcutChordController.Action.OPEN_TABS -> openTabSwitcher()
+            ShortcutChordController.Action.NEW_TAB -> {
+                tabManager.createTab(null)
+                syncActiveTabUi()
+            }
+        }
+    }
+
+    private fun openMainMenu() {
+        val tab = activeTab()
+        val isSpeedDial = tab?.isSpeedDial != false
+        val items = ArrayList<OperaMenuOverlay.MenuItem>()
+        items.add(OperaMenuOverlay.MenuItem("url", "Enter Address", "#1"))
+        items.add(OperaMenuOverlay.MenuItem("tabs", "Tabs (${tabManager.count()})", "*#"))
+        items.add(OperaMenuOverlay.MenuItem("bookmarks", "Bookmarks", "#2"))
+        if (isSpeedDial) {
+            items.add(OperaMenuOverlay.MenuItem("edit_sd", "Edit Dial #${speedDialView.getSelectedSlot()}", ""))
+        } else {
+            items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", ""))
+        }
+        items.add(OperaMenuOverlay.MenuItem("history", "History", "#5"))
+        if (!isSpeedDial) {
+            items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3"))
+        } else {
+            items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1"))
+        }
+        items.add(OperaMenuOverlay.MenuItem("nav_mode", "Mode: ${prefs.navMode.badge}", "#8"))
+        items.add(OperaMenuOverlay.MenuItem("night", if (prefs.nightMode) "Night: ON" else "Night: OFF", "#9"))
+        items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7"))
+
+        menuOverlay.show(items, prefs.nightMode)
+        softkeyBar.setLabels("Select", "Select", "Close")
+    }
+
+    private fun handleMenuSelection(id: String) {
+        when (id) {
+            "url" -> openUrlInput()
+            "tabs" -> openTabSwitcher()
+            "new_tab" -> {
+                tabManager.createTab(null)
+                syncActiveTabUi()
+            }
+            "bookmarks" -> openBookmarks()
+            "add_bm" -> {
+                val tab = activeTab()
+                if (tab != null && !tab.isSpeedDial) {
+                    db.addBookmark(tab.title, tab.url)
+                    toast("Bookmarked")
+                }
+            }
+            "edit_sd" -> openSpeedDialEditor(speedDialView.getSelectedSlot(), speedDialView.getSelectedItem())
+            "history" -> openHistory()
+            "find" -> openFindInPage()
+            "nav_mode" -> toggleNavMode()
+            "night" -> toggleNightMode()
+            "settings" -> openSettings()
+        }
+    }
+
+    private fun openUrlInput() {
+        editingSpeedDialSlot = -1
+        urlInputOverlay.show(activeTab()?.url.orEmpty(), prefs.nightMode)
+        softkeyBar.setLabels("Go", "Go", "Cancel")
+    }
+
+    private fun openSpeedDialEditor(slot: Int, existing: SpeedDialItem?) {
+        editingSpeedDialSlot = slot
+        urlInputOverlay.show(
+            existing?.url.orEmpty(),
+            prefs.nightMode,
+            "EDIT SPEED DIAL #$slot (Empty=Clear)"
+        )
+        softkeyBar.setLabels("Save", "Save", "Cancel")
+    }
+
+    private fun openFindInPage() {
+        if (!activeTabIsWeb()) {
+            toast("Open a webpage first")
+            return
+        }
+        findBar.open()
+        softkeyBar.setLabels("", "Next", "Close")
+    }
+
+    private fun openBookmarks() {
+        fun buildRows(): List<ListOverlayView.RowItem> =
+            db.getBookmarks().map {
+                ListOverlayView.RowItem(it.id.toString(), it.title, UrlNormalizer.displayHost(it.url))
+            }
+
+        listOverlay.show(
+            title = "BOOKMARKS (Left=Del)",
+            rows = buildRows(),
+            night = prefs.nightMode,
+            leftActionLabel = "Del",
+            centerActionLabel = "Open",
+            rightActionLabel = "Back",
+            onSelect = { row, _ ->
+                val bm = db.getBookmarks().firstOrNull { it.id.toString() == row.id }
+                listOverlay.hide()
+                if (bm != null) loadUrlInActiveTab(bm.url)
+            },
+            onSecondary = { row, _ ->
+                if (row != null) {
+                    db.deleteBookmark(row.id.toLong())
+                    listOverlay.updateRows(buildRows())
+                }
+            }
+        )
+        softkeyBar.setLabels("Del", "Open", "Back")
+    }
+
+    private fun openHistory() {
+        fun buildRows(): List<ListOverlayView.RowItem> =
+            db.getHistory().map {
+                ListOverlayView.RowItem(it.id.toString(), it.title, UrlNormalizer.displayHost(it.url))
+            }
+
+        listOverlay.show(
+            title = "HISTORY (Left=Clear All)",
+            rows = buildRows(),
+            night = prefs.nightMode,
+            leftActionLabel = "Clear",
+            centerActionLabel = "Open",
+            rightActionLabel = "Back",
+            onSelect = { row, _ ->
+                val item = db.getHistory().firstOrNull { it.id.toString() == row.id }
+                listOverlay.hide()
+                if (item != null) loadUrlInActiveTab(item.url)
+            },
+            onSecondary = { _, _ ->
+                db.clearHistory()
+                listOverlay.updateRows(emptyList())
+                toast("History cleared")
+            }
+        )
+        softkeyBar.setLabels("Clear", "Open", "Back")
+    }
+
+    private fun openTabSwitcher() {
+        fun buildRows(): List<ListOverlayView.RowItem> {
+            val rows = ArrayList<ListOverlayView.RowItem>()
+            rows.add(ListOverlayView.RowItem("NEW", "+ New Tab", "Open Speed Dial"))
+            tabManager.allTabs().forEachIndexed { idx, t ->
+                val marker = if (idx == tabManager.activeIndex) "*" else ""
+                rows.add(
+                    ListOverlayView.RowItem(
+                        id = "TAB_$idx",
+                        title = "$marker${t.title}",
+                        subtitle = UrlNormalizer.displayHost(t.url)
+                    )
+                )
+            }
+            return rows
+        }
+
+        listOverlay.show(
+            title = "TABS (${tabManager.count()}/8) Left=Close",
+            rows = buildRows(),
+            night = prefs.nightMode,
+            leftActionLabel = "Close",
+            centerActionLabel = "Open",
+            rightActionLabel = "Back",
+            initialSelection = tabManager.activeIndex + 1,
+            onSelect = { row, _ ->
+                listOverlay.hide()
+                if (row.id == "NEW") {
+                    tabManager.createTab(null)
+                } else {
+                    val idx = row.id.removePrefix("TAB_").toIntOrNull() ?: 0
+                    tabManager.switchTo(idx)
+                }
+                syncActiveTabUi()
+            },
+            onSecondary = { row, _ ->
+                if (row != null && row.id.startsWith("TAB_")) {
+                    val idx = row.id.removePrefix("TAB_").toIntOrNull() ?: return@show
+                    tabManager.closeTab(idx)
+                    syncActiveTabUi()
+                    listOverlay.updateRows(buildRows())
+                }
+            }
+        )
+        softkeyBar.setLabels("Close", "Open", "Back")
+    }
+
+    private fun openSettings() {
+        fun buildRows(): List<ListOverlayView.RowItem> = listOf(
+            ListOverlayView.RowItem("nav", "Nav Mode", "D-Pad navigation style", prefs.navMode.label),
+            ListOverlayView.RowItem("night", "Night Mode", "Dark UI + inverted pages", if (prefs.nightMode) "ON" else "OFF"),
+            ListOverlayView.RowItem("zoom", "Text Size", "Page font scaling", "${prefs.textZoom}%"),
+            ListOverlayView.RowItem("ua", "User-Agent", "Browser identity", prefs.userAgentMode.label),
+            ListOverlayView.RowItem("img", "Load Images", "Disable to save data", if (prefs.blockImages) "OFF" else "ON"),
+            ListOverlayView.RowItem("scroll28", "2/8 Page Scroll", "Fast page up/down keys", if (prefs.pageScrollKeys) "ON" else "OFF")
+        )
+
+        listOverlay.show(
+            title = "SETTINGS",
+            rows = buildRows(),
+            night = prefs.nightMode,
+            leftActionLabel = "Toggle",
+            centerActionLabel = "Toggle",
+            rightActionLabel = "Done",
+            onSelect = { row, _ ->
+                when (row.id) {
+                    "nav" -> {
+                        prefs.navMode = if (prefs.navMode == NavMode.POINTER) NavMode.FOCUS else NavMode.POINTER
+                    }
+                    "night" -> prefs.nightMode = !prefs.nightMode
+                    "zoom" -> {
+                        val steps = listOf(75, 90, 100, 115, 130, 150)
+                        val nextIdx = (steps.indexOf(prefs.textZoom) + 1) % steps.size
+                        prefs.textZoom = steps[nextIdx]
+                    }
+                    "ua" -> {
+                        val modes = UserAgentMode.entries
+                        val nextIdx = (modes.indexOf(prefs.userAgentMode) + 1) % modes.size
+                        prefs.userAgentMode = modes[nextIdx]
+                    }
+                    "img" -> prefs.blockImages = !prefs.blockImages
+                    "scroll28" -> prefs.pageScrollKeys = !prefs.pageScrollKeys
+                }
+                applyGlobalThemeAndSettings()
+                listOverlay.updateRows(buildRows(), keepSelection = true)
+            }
+        )
+        softkeyBar.setLabels("Toggle", "Toggle", "Done")
+    }
+
+    private fun showPageInfo() {
+        val tab = activeTab() ?: return
+        val rows = listOf(
+            ListOverlayView.RowItem("t", "Title", tab.title),
+            ListOverlayView.RowItem("u", "URL", tab.url),
+            ListOverlayView.RowItem("n", "Navigation", prefs.navMode.label),
+            ListOverlayView.RowItem("ua", "User-Agent", prefs.userAgentMode.label),
+            ListOverlayView.RowItem("z", "Text Zoom", "${prefs.textZoom}%")
+        )
+        listOverlay.show(
+            title = "PAGE INFO",
+            rows = rows,
+            night = prefs.nightMode,
+            leftActionLabel = "",
+            centerActionLabel = "OK",
+            rightActionLabel = "Back",
+            onSelect = { _, _ -> listOverlay.hide() }
+        )
+        softkeyBar.setLabels("", "OK", "Back")
+    }
+
+    private fun toggleNavMode() {
+        prefs.navMode = if (prefs.navMode == NavMode.POINTER) NavMode.FOCUS else NavMode.POINTER
+        applyGlobalThemeAndSettings()
+        toast("Mode: ${prefs.navMode.label}")
+    }
+
+    private fun toggleNightMode() {
+        prefs.nightMode = !prefs.nightMode
+        applyGlobalThemeAndSettings()
+        toast(if (prefs.nightMode) "Night Mode ON" else "Night Mode OFF")
+    }
+
+    private fun reloadOrStopActiveTab() {
+        val tab = activeTab() ?: return
+        if (tab.isSpeedDial) return
+        if (tab.isLoading) {
+            tab.webView.stopLoading()
+            tab.isLoading = false
+            syncAddressBar(tab)
+            addressBar.setProgress(0)
+        } else {
+            tab.webView.reload()
+        }
+    }
+
+    private fun handleBackNavigation() {
+        val tab = activeTab() ?: return
+        if (!tab.isSpeedDial) {
+            if (tab.webView.canGoBack()) {
+                tab.webView.goBack()
+                return
+            }
+            goSpeedDialInActiveTab()
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressMs < 1500L) {
+            finish()
+        } else {
+            lastBackPressMs = now
+            toast("Press Back again to exit")
+        }
+    }
+
+    private fun loadUrlInActiveTab(url: String) {
+        val tab = activeTab() ?: tabManager.createTab(null)
+        if (url == UrlNormalizer.SPEED_DIAL_URL) {
+            goSpeedDialInActiveTab()
+            return
+        }
+        tab.isSpeedDial = false
+        tab.url = url
+        tab.title = UrlNormalizer.displayHost(url)
+        tab.webView.loadUrl(url)
+        syncActiveTabUi()
+    }
+
+    private fun goSpeedDialInActiveTab() {
+        val tab = activeTab() ?: return
+        tab.webView.stopLoading()
+        tab.isSpeedDial = true
+        tab.isLoading = false
+        tab.url = UrlNormalizer.SPEED_DIAL_URL
+        tab.title = "Speed Dial"
+        tab.progress = 0
+        syncActiveTabUi()
+    }
+
+    private fun syncActiveTabUi() {
+        val tab = activeTab() ?: return
+        webContainer.removeAllViews()
+        if (tab.isSpeedDial) {
+            speedDialView.visibility = View.VISIBLE
+            webContainer.visibility = View.GONE
+            navController.attachWebView(null, isSpeedDial = true)
+        } else {
+            speedDialView.visibility = View.GONE
+            webContainer.visibility = View.VISIBLE
+            (tab.webView.parent as? FrameLayout)?.removeView(tab.webView)
+            webContainer.addView(tab.webView, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+            navController.attachWebView(tab.webView, isSpeedDial = false)
+        }
+        syncAddressBar(tab)
+        addressBar.setTabCount(tabManager.count())
+        addressBar.setProgress(if (tab.isLoading) tab.progress else 0)
+        updateSoftkeyLabels()
+    }
+
+    private fun syncAddressBar(tab: BrowserTab) {
+        val display = if (tab.isSpeedDial) {
+            "Speed Dial"
+        } else {
+            tab.title.ifBlank { UrlNormalizer.displayHost(tab.url) }
+        }
+        addressBar.setTitleOrUrl(
+            text = display,
+            isSecure = tab.url.startsWith("https://"),
+            isLoading = tab.isLoading
+        )
+    }
+
+    private fun applyGlobalThemeAndSettings() {
+        val night = prefs.nightMode
+        addressBar.applyTheme(night)
+        softkeyBar.applyTheme(night)
+        speedDialView.applyTheme(night)
+        findBar.applyTheme(night)
+        addressBar.setModeIndicator(prefs.navMode.badge)
+
+        navController.pageScrollKeysEnabled = prefs.pageScrollKeys
+        navController.setMode(prefs.navMode)
+
+        for (tab in tabManager.allTabs()) {
+            tab.webView.applySettings(night, prefs.textZoom, prefs.userAgentMode, prefs.blockImages)
+        }
+        updateSoftkeyLabels()
+    }
+
+    private fun updateSoftkeyLabels() {
+        if (isAnyOverlayShowing()) return
+        val tab = activeTab()
+        if (tab == null || tab.isSpeedDial) {
+            softkeyBar.setLabels("Menu", "Open", "Exit")
+        } else if (tab.webView.isEditingText) {
+            softkeyBar.setLabels("Menu", "Type", "Done")
+        } else {
+            val center = if (prefs.navMode == NavMode.POINTER) "Click" else "Select"
+            softkeyBar.setLabels("Menu", center, "Back")
+        }
+    }
+
+    private fun isAnyOverlayShowing(): Boolean =
+        menuOverlay.isShowing() || listOverlay.isShowing() || urlInputOverlay.isShowing() || findBar.isShowing()
+
+    private fun activeTab(): BrowserTab? =
+        if (::tabManager.isInitialized) tabManager.activeTab() else null
+
+    private fun activeTabIsWeb(): Boolean = activeTab()?.isSpeedDial == false
+
+    private fun tabForWebView(wv: T9WebView): BrowserTab? =
+        tabManager.allTabs().firstOrNull { it.webView === wv }
+
+    private fun toast(msg: String) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+}
