@@ -8,6 +8,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.t9mini.browser.device.SoftkeyBarAdapter
+import com.t9mini.browser.device.applyTrueFullscreenWindow
 import com.t9mini.browser.ui.SoftkeyBarView
 
 /**
@@ -16,46 +17,62 @@ import com.t9mini.browser.ui.SoftkeyBarView
  * Renders softkey labels directly into Sonim's native SystemUI `NavigationBar0` using Sonim's
  * non-protected `android.intent.action.CHANGE_NAV_BAR` broadcast (`left`, `center`, `right`,
  * `from_package`) and hides the generic in-app `SoftkeyBarView` to prevent double bottom bars.
+ * In fullscreen mode, hides both status bar and Sonim's `NavigationBar0` cleanly.
  */
 class SonimSoftkeyAdapter(private val context: Context) : SoftkeyBarAdapter {
 
     private var lastLeft: String = ""
     private var lastCenter: String = ""
     private var lastRight: String = ""
+    private var isFullscreen: Boolean = false
 
-    override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView) {
+    override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean) {
+        val wasFullscreen = isFullscreen
+        isFullscreen = fullscreen
+        if (fullscreen) {
+            applyTrueFullscreenWindow(window, rootView, inAppSoftkeyBar)
+            return
+        }
         inAppSoftkeyBar.visibility = View.GONE
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.show(WindowInsetsCompat.Type.navigationBars())
         controller.show(WindowInsetsCompat.Type.statusBars())
         ViewCompat.requestApplyInsets(rootView)
-        dispatch(lastLeft, lastCenter, lastRight)
+        if (wasFullscreen) {
+            scheduleResync(rootView)
+        } else {
+            dispatch(lastLeft, lastCenter, lastRight)
+        }
     }
 
-    override fun computeBottomInset(navBarBottom: Int, imeBottom: Int): Int =
-        maxOf(navBarBottom, imeBottom)
+    override fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int =
+        if (fullscreen) imeBottom else maxOf(navBarBottom, imeBottom)
 
     override fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String) {
         inAppSoftkeyBar.setLabels(left, center, right)
         lastLeft = left
         lastCenter = center
         lastRight = right
-        dispatch(left, center, right)
+        if (!isFullscreen) {
+            dispatch(left, center, right)
+        }
     }
 
     override fun setCenterLabel(inAppSoftkeyBar: SoftkeyBarView, center: String) {
         inAppSoftkeyBar.setCenterLabel(center)
         if (lastCenter == center) return
         lastCenter = center
-        dispatch(lastLeft, lastCenter, lastRight)
+        if (!isFullscreen) {
+            dispatch(lastLeft, lastCenter, lastRight)
+        }
     }
 
     override fun onResume(rootView: View) {
-        scheduleResync(rootView)
+        if (!isFullscreen) scheduleResync(rootView)
     }
 
     override fun onWindowFocusGained(rootView: View) {
-        scheduleResync(rootView)
+        if (!isFullscreen) scheduleResync(rootView)
     }
 
     override fun onPause() {
@@ -73,7 +90,7 @@ class SonimSoftkeyAdapter(private val context: Context) : SoftkeyBarAdapter {
     private fun scheduleResync(rootView: View) {
         dispatch(lastLeft, lastCenter, lastRight)
         rootView.postDelayed({
-            if (rootView.isAttachedToWindow) {
+            if (rootView.isAttachedToWindow && !isFullscreen) {
                 dispatch(lastLeft, lastCenter, lastRight)
             }
         }, 120L)

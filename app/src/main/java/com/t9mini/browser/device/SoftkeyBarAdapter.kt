@@ -11,12 +11,13 @@ import com.t9mini.browser.device.oem.SonimSoftkeyAdapter
 import com.t9mini.browser.ui.SoftkeyBarView
 
 /**
- * Generic abstraction for bottom softkey presentation and system navigation bar insets.
- * Keeps MainActivity decoupled from OEM-specific SystemUI protocols.
+ * Generic abstraction for bottom softkey presentation, fullscreen immersion,
+ * and system bar insets. Keeps MainActivity decoupled from OEM-specific SystemUI protocols.
  */
 interface SoftkeyBarAdapter {
-    fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView)
-    fun computeBottomInset(navBarBottom: Int, imeBottom: Int): Int
+    fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean)
+    fun computeTopInset(statusBarTop: Int, fullscreen: Boolean): Int = if (fullscreen) 0 else statusBarTop
+    fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int
     fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String)
     fun setCenterLabel(inAppSoftkeyBar: SoftkeyBarView, center: String)
     fun onResume(rootView: View) = Unit
@@ -25,11 +26,24 @@ interface SoftkeyBarAdapter {
     fun onDetach() = Unit
 }
 
+internal fun applyTrueFullscreenWindow(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView) {
+    inAppSoftkeyBar.visibility = View.GONE
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.systemBarsBehavior =
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
+    ViewCompat.requestApplyInsets(rootView)
+}
+
 /**
  * Generic adapter: displays in-app 24dp SoftkeyBarView above standard system navigation bar.
  */
 class StandardSoftkeyAdapter : SoftkeyBarAdapter {
-    override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView) {
+    override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean) {
+        if (fullscreen) {
+            applyTrueFullscreenWindow(window, rootView, inAppSoftkeyBar)
+            return
+        }
         inAppSoftkeyBar.visibility = View.VISIBLE
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.show(WindowInsetsCompat.Type.navigationBars())
@@ -37,8 +51,8 @@ class StandardSoftkeyAdapter : SoftkeyBarAdapter {
         ViewCompat.requestApplyInsets(rootView)
     }
 
-    override fun computeBottomInset(navBarBottom: Int, imeBottom: Int): Int =
-        maxOf(navBarBottom, imeBottom)
+    override fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int =
+        if (fullscreen) imeBottom else maxOf(navBarBottom, imeBottom)
 
     override fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String) {
         inAppSoftkeyBar.setLabels(left, center, right)
@@ -54,7 +68,11 @@ class StandardSoftkeyAdapter : SoftkeyBarAdapter {
  * T9 devices (Keitai, Sonim, Qin, etc.) while keeping the 24dp Opera Mini softkey bar flush at bottom.
  */
 class ImmersiveSoftkeyAdapter : SoftkeyBarAdapter {
-    override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView) {
+    override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean) {
+        if (fullscreen) {
+            applyTrueFullscreenWindow(window, rootView, inAppSoftkeyBar)
+            return
+        }
         inAppSoftkeyBar.visibility = View.VISIBLE
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.systemBarsBehavior =
@@ -64,7 +82,7 @@ class ImmersiveSoftkeyAdapter : SoftkeyBarAdapter {
         ViewCompat.requestApplyInsets(rootView)
     }
 
-    override fun computeBottomInset(navBarBottom: Int, imeBottom: Int): Int = imeBottom
+    override fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int = imeBottom
 
     override fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String) {
         inAppSoftkeyBar.setLabels(left, center, right)

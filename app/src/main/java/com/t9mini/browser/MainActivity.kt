@@ -226,18 +226,23 @@ class MainActivity : AppCompatActivity() {
             val statusBars = insets.getInsets(WindowInsetsCompat.Type.statusBars())
             val navBars = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val fullscreenNow = isEffectiveFullscreen()
 
-            val bottomInset = softkeyAdapter.computeBottomInset(navBars.bottom, ime.bottom)
+            val topInset = softkeyAdapter.computeTopInset(statusBars.top, fullscreenNow)
+            val bottomInset = softkeyAdapter.computeBottomInset(navBars.bottom, ime.bottom, fullscreenNow)
             view.setPadding(
-                maxOf(statusBars.left, navBars.left),
-                statusBars.top,
-                maxOf(statusBars.right, navBars.right),
+                if (fullscreenNow) 0 else maxOf(statusBars.left, navBars.left),
+                topInset,
+                if (fullscreenNow) 0 else maxOf(statusBars.right, navBars.right),
                 bottomInset
             )
             insets
         }
         applySystemBarMode()
     }
+
+    private fun isEffectiveFullscreen(): Boolean =
+        isFullscreenLocked && activeTabIsWeb() && !isAnyOverlayShowing()
 
     private fun applySystemBarMode() {
         val desired = prefs.bottomBarMode
@@ -246,7 +251,7 @@ class MainActivity : AppCompatActivity() {
             softkeyAdapter = SoftkeyBarAdapterFactory.create(this, desired)
             activeBottomBarMode = desired
         }
-        softkeyAdapter.applyWindowMode(window, rootLayout, softkeyBar)
+        softkeyAdapter.applyWindowMode(window, rootLayout, softkeyBar, isEffectiveFullscreen())
     }
 
     private fun setSoftkeys(left: String, center: String, right: String) {
@@ -640,6 +645,9 @@ class MainActivity : AppCompatActivity() {
             isAnyOverlayShowing() ||
             (!isFullscreenLocked && !topBarHiddenByScroll)
         addressBar.visibility = if (shouldShow) View.VISIBLE else View.GONE
+        if (::softkeyAdapter.isInitialized) {
+            applySystemBarMode()
+        }
     }
 
     private fun openMainMenu() {
