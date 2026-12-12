@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -30,6 +31,7 @@ import com.t9mini.browser.data.BrowserPrefs
 import com.t9mini.browser.data.DownloadHelper
 import com.t9mini.browser.data.FaviconManager
 import com.t9mini.browser.data.NavMode
+import com.t9mini.browser.data.NightMode
 import com.t9mini.browser.data.SearchEngine
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.UserAgentMode
@@ -133,8 +135,8 @@ class MainActivity : AppCompatActivity() {
     private var holdingChordPrefix: ShortcutChordController.Prefix = ShortcutChordController.Prefix.NONE
     private val showChordHintRunnable = Runnable {
         when (holdingChordPrefix) {
-            ShortcutChordController.Prefix.POUND -> shortcutHintOverlay.showPoundSheet(prefs.nightMode)
-            ShortcutChordController.Prefix.STAR -> shortcutHintOverlay.showStarSheet(prefs.nightMode)
+            ShortcutChordController.Prefix.POUND -> shortcutHintOverlay.showPoundSheet(isNightActive())
+            ShortcutChordController.Prefix.STAR -> shortcutHintOverlay.showStarSheet(isNightActive())
             ShortcutChordController.Prefix.NONE -> Unit
         }
     }
@@ -193,6 +195,13 @@ class MainActivity : AppCompatActivity() {
         if (hasFocus && ::softkeyAdapter.isInitialized) {
             applySystemBarMode()
             softkeyAdapter.onWindowFocusGained(rootLayout)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::tabManager.isInitialized && prefs.nightMode == NightMode.SYSTEM) {
+            applyGlobalThemeAndSettings()
         }
     }
 
@@ -317,7 +326,7 @@ class MainActivity : AppCompatActivity() {
         tabManager = TabManager(this) { ctx ->
             T9WebView(ctx).apply {
                 applySettings(
-                    prefs.nightMode,
+                    isNightActive(),
                     prefs.zoomMode,
                     prefs.zoomPercent,
                     prefs.userAgentMode,
@@ -833,7 +842,7 @@ class MainActivity : AppCompatActivity() {
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
         items.add(OperaMenuOverlay.MenuItem("exit", "Exit", "", R.drawable.ic_exit))
 
-        menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.LEFT_SOFTKEY)
+        menuOverlay.show(items, isNightActive(), triggerKey = LogicalKey.LEFT_SOFTKEY)
         updateTopBarVisibility()
         // Anti-mispress: Left softkey no longer confirms item #1; leave center blank on 3-softkey hardware
         setSoftkeys("", if (hasDedicatedCenterSoftkey) "" else "Select", "Close")
@@ -862,7 +871,7 @@ class MainActivity : AppCompatActivity() {
             items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
         }
 
-        menuOverlay.show(items, prefs.nightMode, triggerKey = LogicalKey.DIGIT_1)
+        menuOverlay.show(items, isNightActive(), triggerKey = LogicalKey.DIGIT_1)
         updateTopBarVisibility()
         setSoftkeys("", if (hasDedicatedCenterSoftkey) "" else "Select", "Close")
     }
@@ -968,7 +977,7 @@ class MainActivity : AppCompatActivity() {
     private fun openUrlInput() {
         editingSpeedDialSlot = -1
         setBackgroundFocusBlocked(true)
-        urlInputOverlay.show(activeTab()?.url.orEmpty(), prefs.nightMode)
+        urlInputOverlay.show(activeTab()?.url.orEmpty(), isNightActive())
         updateTopBarVisibility()
         setSoftkeys("Go", "", "Cancel")
     }
@@ -978,7 +987,7 @@ class MainActivity : AppCompatActivity() {
         setBackgroundFocusBlocked(true)
         urlInputOverlay.show(
             existing?.url.orEmpty(),
-            prefs.nightMode,
+            isNightActive(),
             "EDIT SPEED DIAL #$slot (Empty=Clear)"
         )
         setSoftkeys("Save", "", "Cancel")
@@ -1110,7 +1119,7 @@ class MainActivity : AppCompatActivity() {
         listOverlay.show(
             title = "LIBRARY",
             rows = buildRowsFor(initialTab),
-            night = prefs.nightMode,
+            night = isNightActive(),
             onSelect = selectHandlerFor(initialTab),
             onSecondary = secondaryHandlerFor(initialTab),
             tabs = tabTitles,
@@ -1158,7 +1167,7 @@ class MainActivity : AppCompatActivity() {
         listOverlay.show(
             title = "TABS (${tabManager.count()}/8)",
             rows = buildRows(),
-            night = prefs.nightMode,
+            night = isNightActive(),
             initialSelection = tabManager.activeIndex + 1,
             onSelect = { row, _ ->
                 listOverlay.hide()
@@ -1188,10 +1197,10 @@ class MainActivity : AppCompatActivity() {
         setSoftkeys(currentListLeftLabel, currentListCenterLabel, currentListRightLabel)
     }
 
-    private fun openSettings() {
+    private fun openSettings(initialSelection: Int = 0) {
         fun buildRows(): List<ListOverlayView.RowItem> = listOf(
             ListOverlayView.RowItem("nav", "Nav Mode", valueRight = if (prefs.navMode == NavMode.POINTER) "Pointer" else "Focus"),
-            ListOverlayView.RowItem("night", "Night Mode", valueRight = if (prefs.nightMode) "ON" else "OFF"),
+            ListOverlayView.RowItem("night", "Night Mode", valueRight = prefs.nightMode.label),
             ListOverlayView.RowItem("zoom_mode", "Zoom Mode", valueRight = prefs.zoomMode.label),
             ListOverlayView.RowItem("zoom", "Zoom Level", valueRight = "${prefs.zoomPercent}%"),
             ListOverlayView.RowItem("reflow", "Single Column", valueRight = if (prefs.singleColumn) "ON" else "OFF"),
@@ -1202,9 +1211,9 @@ class MainActivity : AppCompatActivity() {
                 UserAgentMode.DESKTOP -> "Desktop"
                 UserAgentMode.OPERA_MINI -> "Opera Mini"
             }),
-            ListOverlayView.RowItem("search", "Search Engine", valueRight = prefs.searchEngine.label),
+            ListOverlayView.RowItem("search", "Search Engine", valueRight = "${prefs.searchEngine.label} ›"),
             ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", valueRight = if (prefs.pageScrollKeys) "ON" else "OFF"),
-            ListOverlayView.RowItem("sysnav", "Bottom Bar", valueRight = prefs.bottomBarMode.label),
+            ListOverlayView.RowItem("sysnav", "Bottom Bar", valueRight = SoftkeyBarAdapterFactory.labelFor(prefs.bottomBarMode)),
             ListOverlayView.RowItem(
                 "clear_data",
                 "Clear Data",
@@ -1220,16 +1229,25 @@ class MainActivity : AppCompatActivity() {
         listOverlay.show(
             title = "SETTINGS",
             rows = buildRows(),
-            night = prefs.nightMode,
-            onSelect = { row, _ ->
+            night = isNightActive(),
+            initialSelection = initialSelection,
+            onSelect = { row, idx ->
                 if (row.id != "clear_data") {
                     destructiveGuard.reset()
                 }
+                if (row.id == "search") {
+                    openSearchEnginePicker(returnSelectionIdx = idx)
+                    return@show
+                }
+                var themeChanged = false
                 when (row.id) {
                     "nav" -> {
                         prefs.navMode = if (prefs.navMode == NavMode.POINTER) NavMode.FOCUS else NavMode.POINTER
                     }
-                    "night" -> prefs.nightMode = !prefs.nightMode
+                    "night" -> {
+                        prefs.nightMode = NightMode.next(prefs.nightMode)
+                        themeChanged = true
+                    }
                     "zoom_mode" -> {
                         prefs.zoomMode = if (prefs.zoomMode == ZoomMode.TEXT) ZoomMode.PAGE else ZoomMode.TEXT
                     }
@@ -1246,11 +1264,6 @@ class MainActivity : AppCompatActivity() {
                         val modes = UserAgentMode.entries
                         val nextIdx = (modes.indexOf(prefs.userAgentMode) + 1) % modes.size
                         prefs.userAgentMode = modes[nextIdx]
-                    }
-                    "search" -> {
-                        val engines = SearchEngine.entries
-                        val nextIdx = (engines.indexOf(prefs.searchEngine) + 1) % engines.size
-                        prefs.searchEngine = engines[nextIdx]
                     }
                     "img" -> prefs.blockImages = !prefs.blockImages
                     "scroll28" -> prefs.pageScrollKeys = !prefs.pageScrollKeys
@@ -1271,12 +1284,58 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 applyGlobalThemeAndSettings()
-                listOverlay.updateRows(buildRows(), keepSelection = true)
+                if (themeChanged) {
+                    openSettings(initialSelection = idx)
+                } else {
+                    listOverlay.updateRows(buildRows(), keepSelection = true)
+                }
             }
         )
         updateTopBarVisibility()
         // Anti-mispress: Left Softkey unbound; D-Pad OK toggles, Right exits
         setSoftkeys("", currentListCenterLabel, "Done")
+    }
+
+    /**
+     * Dedicated sub-list for selecting the search engine (also structured to support future
+     * custom search engine entries). Pressing Back returns cleanly to Settings.
+     */
+    private fun openSearchEnginePicker(returnSelectionIdx: Int) {
+        val engines = SearchEngine.entries
+        val activeIdx = engines.indexOf(prefs.searchEngine).coerceAtLeast(0)
+        val rows = engines.map { engine ->
+            val selected = engine == prefs.searchEngine
+            ListOverlayView.RowItem(
+                id = engine.code,
+                title = engine.label,
+                subtitle = UrlNormalizer.displayHost(engine.queryUrlPrefix.substringBefore("?")),
+                valueRight = if (selected) "✓" else "",
+                faviconUrl = engine.queryUrlPrefix,
+                fallbackIconRes = R.drawable.ic_search
+            )
+        }
+
+        currentListLeftLabel = ""
+        currentListCenterLabel = if (hasDedicatedCenterSoftkey) "" else "Select"
+        currentListRightLabel = "Back"
+        destructiveGuard.reset()
+
+        listOverlay.show(
+            title = "SEARCH ENGINE",
+            rows = rows,
+            night = isNightActive(),
+            initialSelection = activeIdx,
+            onSelect = { row, _ ->
+                prefs.searchEngine = SearchEngine.fromCode(row.id)
+                toast("Search: ${prefs.searchEngine.label}")
+                openSettings(initialSelection = returnSelectionIdx)
+            },
+            onBack = {
+                openSettings(initialSelection = returnSelectionIdx)
+            }
+        )
+        updateTopBarVisibility()
+        setSoftkeys("", currentListCenterLabel, "Back")
     }
 
     private fun clearAllBrowsingData() {
@@ -1311,7 +1370,7 @@ class MainActivity : AppCompatActivity() {
         listOverlay.show(
             title = "PAGE INFO",
             rows = rows,
-            night = prefs.nightMode,
+            night = isNightActive(),
             onSelect = { row, _ ->
                 when (row.id) {
                     "t" -> copyToClipboard("Title", tab.title)
@@ -1343,9 +1402,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleNightMode() {
-        prefs.nightMode = !prefs.nightMode
+        prefs.nightMode = NightMode.next(prefs.nightMode)
         applyGlobalThemeAndSettings()
-        toast(if (prefs.nightMode) "Night Mode ON" else "Night Mode OFF")
+        toast("Night Mode: ${prefs.nightMode.label}")
+    }
+
+    private fun isNightActive(): Boolean = when (prefs.nightMode) {
+        NightMode.ON -> true
+        NightMode.OFF -> false
+        NightMode.SYSTEM ->
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     }
 
     private fun reloadOrStopActiveTab() {
@@ -1456,7 +1522,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyGlobalThemeAndSettings() {
-        val night = prefs.nightMode
+        val night = isNightActive()
         addressBar.applyTheme(night)
         softkeyBar.applyTheme(night)
         speedDialView.applyTheme(night)
@@ -1517,7 +1583,7 @@ class MainActivity : AppCompatActivity() {
      * Keitai) automatically bind Yes/Cancel buttons to their native bottom softkey navigation bar.
      */
     private fun confirmExit() {
-        val themeRes = if (prefs.nightMode) {
+        val themeRes = if (isNightActive()) {
             android.R.style.Theme_DeviceDefault_Dialog_Alert
         } else {
             android.R.style.Theme_DeviceDefault_Light_Dialog_Alert

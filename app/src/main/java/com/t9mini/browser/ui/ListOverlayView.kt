@@ -68,6 +68,7 @@ class ListOverlayView @JvmOverloads constructor(
     private var onSelectCallback: ((RowItem, Int) -> Unit)? = null
     private var onSecondaryCallback: ((RowItem?, Int) -> Unit)? = null
     private var onCenterShortcutCallback: (() -> Unit)? = null
+    private var onBackCallback: (() -> Unit)? = null
     var onSelectionChanged: (() -> Unit)? = null
     var onDismiss: (() -> Unit)? = null
 
@@ -106,6 +107,7 @@ class ListOverlayView @JvmOverloads constructor(
         onSelect: (RowItem, Int) -> Unit,
         onSecondary: ((RowItem?, Int) -> Unit)? = null,
         onCenterShortcut: (() -> Unit)? = null,
+        onBack: (() -> Unit)? = null,
         tabs: List<String> = emptyList(),
         activeTab: Int = 0,
         onTabChanged: ((Int) -> Unit)? = null
@@ -121,6 +123,7 @@ class ListOverlayView @JvmOverloads constructor(
         onSelectCallback = onSelect
         onSecondaryCallback = onSecondary
         onCenterShortcutCallback = onCenterShortcut
+        onBackCallback = onBack
 
         rebuild()
         visibility = View.VISIBLE
@@ -215,7 +218,12 @@ class ListOverlayView @JvmOverloads constructor(
                 true
             }
             LogicalKey.RIGHT_SOFTKEY -> {
-                hide()
+                val customBack = onBackCallback
+                if (customBack != null) {
+                    customBack.invoke()
+                } else {
+                    hide()
+                }
                 true
             }
             else -> true

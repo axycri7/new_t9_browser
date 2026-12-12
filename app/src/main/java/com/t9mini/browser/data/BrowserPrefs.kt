@@ -11,9 +11,18 @@ class BrowserPrefs(context: Context) {
         get() = NavMode.fromCode(prefs.getString(KEY_NAV_MODE, NavMode.POINTER.code))
         set(value) = prefs.edit().putString(KEY_NAV_MODE, value.code).apply()
 
-    var nightMode: Boolean
-        get() = prefs.getBoolean(KEY_NIGHT_MODE, false)
-        set(value) = prefs.edit().putBoolean(KEY_NIGHT_MODE, value).apply()
+    var nightMode: NightMode
+        get() {
+            val stored = prefs.getString(KEY_NIGHT_MODE_OPT, null)
+            if (stored != null) return NightMode.fromCode(stored)
+            // Migrate legacy boolean preference cleanly if present; fresh installs follow System
+            return if (prefs.contains(KEY_NIGHT_MODE_LEGACY)) {
+                if (prefs.getBoolean(KEY_NIGHT_MODE_LEGACY, false)) NightMode.ON else NightMode.OFF
+            } else {
+                NightMode.SYSTEM
+            }
+        }
+        set(value) = prefs.edit().putString(KEY_NIGHT_MODE_OPT, value.code).apply()
 
     var zoomMode: ZoomMode
         get() = ZoomMode.fromCode(prefs.getString(KEY_ZOOM_MODE, ZoomMode.TEXT.code))
@@ -51,13 +60,16 @@ class BrowserPrefs(context: Context) {
     var bottomBarMode: BottomBarMode
         get() {
             val defaultMode = SoftkeyBarAdapterFactory.defaultMode()
-            return BottomBarMode.fromCode(prefs.getString(KEY_BOTTOM_BAR_MODE, null), defaultMode)
+            val parsed = BottomBarMode.fromCode(prefs.getString(KEY_BOTTOM_BAR_MODE, null), defaultMode)
+            val allowed = SoftkeyBarAdapterFactory.availableModes()
+            return if (parsed in allowed) parsed else defaultMode
         }
         set(value) = prefs.edit().putString(KEY_BOTTOM_BAR_MODE, value.code).apply()
 
     companion object {
         private const val KEY_NAV_MODE = "nav_mode"
-        private const val KEY_NIGHT_MODE = "night_mode"
+        private const val KEY_NIGHT_MODE_LEGACY = "night_mode"
+        private const val KEY_NIGHT_MODE_OPT = "night_mode_opt"
         private const val KEY_ZOOM_MODE = "zoom_mode"
         private const val KEY_TEXT_ZOOM = "text_zoom"
         private const val KEY_UA_MODE = "ua_mode"

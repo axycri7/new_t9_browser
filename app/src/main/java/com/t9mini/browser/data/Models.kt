@@ -31,14 +31,34 @@ enum class ZoomMode(val code: String, val label: String, val shortLabel: String)
     }
 }
 
-enum class BottomBarMode(val code: String, val label: String) {
-    SONIM_NATIVE("sonim_native", "Sonim Native"),
+enum class NightMode(val code: String, val label: String) {
+    SYSTEM("system", "System"),
+    ON("on", "ON"),
+    OFF("off", "OFF");
+
+    companion object {
+        fun fromCode(code: String?): NightMode =
+            entries.firstOrNull { it.code == code } ?: SYSTEM
+
+        fun next(current: NightMode): NightMode = when (current) {
+            SYSTEM -> ON
+            ON -> OFF
+            OFF -> SYSTEM
+        }
+    }
+}
+
+enum class BottomBarMode(val code: String, val defaultLabel: String) {
+    /** Dedicated OEM native navigation bar (only shown when detected device brand is supported). */
+    OEM_NATIVE("oem_native", "Native Nav"),
     COMPACT_IMMERSIVE("compact_immersive", "Hide Sys Nav"),
     STANDARD("standard", "Standard");
 
     companion object {
-        fun fromCode(code: String?, defaultMode: BottomBarMode): BottomBarMode =
-            entries.firstOrNull { it.code == code } ?: defaultMode
+        fun fromCode(code: String?, defaultMode: BottomBarMode): BottomBarMode {
+            if (code == "sonim_native") return OEM_NATIVE
+            return entries.firstOrNull { it.code == code } ?: defaultMode
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 package com.t9mini.browser.device
 
 import com.t9mini.browser.data.BottomBarMode
+import com.t9mini.browser.data.NightMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,19 +18,35 @@ class DeviceProfileTest {
     }
 
     @Test
-    fun exposesSonimNativeModeOnlyOnSonimHardware() {
+    fun exposesOnlySingleBrandNativeOptionAlongsideHideAndStandard() {
         val sonimModes = SoftkeyBarAdapterFactory.availableModes(DeviceProfile.OemProfile.SONIM)
-        assertTrue(sonimModes.contains(BottomBarMode.SONIM_NATIVE))
-        assertEquals(BottomBarMode.SONIM_NATIVE, SoftkeyBarAdapterFactory.defaultMode(DeviceProfile.OemProfile.SONIM))
+        assertEquals(
+            listOf(BottomBarMode.OEM_NATIVE, BottomBarMode.COMPACT_IMMERSIVE, BottomBarMode.STANDARD),
+            sonimModes
+        )
+        assertEquals(BottomBarMode.OEM_NATIVE, SoftkeyBarAdapterFactory.defaultMode(DeviceProfile.OemProfile.SONIM))
+        assertEquals("Sonim Native", SoftkeyBarAdapterFactory.labelFor(BottomBarMode.OEM_NATIVE, DeviceProfile.OemProfile.SONIM))
 
         val genericModes = SoftkeyBarAdapterFactory.availableModes(DeviceProfile.OemProfile.GENERIC)
-        assertFalse(genericModes.contains(BottomBarMode.SONIM_NATIVE))
+        assertEquals(listOf(BottomBarMode.COMPACT_IMMERSIVE, BottomBarMode.STANDARD), genericModes)
+        assertFalse(genericModes.contains(BottomBarMode.OEM_NATIVE))
         assertEquals(BottomBarMode.STANDARD, SoftkeyBarAdapterFactory.defaultMode(DeviceProfile.OemProfile.GENERIC))
+
+        // Legacy preference code migrates cleanly to OEM_NATIVE
+        assertEquals(BottomBarMode.OEM_NATIVE, BottomBarMode.fromCode("sonim_native", BottomBarMode.STANDARD))
     }
 
     @Test
     fun reportsDedicatedCenterSoftkeyCapabilityOnlyForThreeSoftkeyOems() {
         assertTrue(DeviceProfile.hasDedicatedCenterSoftkey(DeviceProfile.OemProfile.SONIM))
         assertFalse(DeviceProfile.hasDedicatedCenterSoftkey(DeviceProfile.OemProfile.GENERIC))
+    }
+
+    @Test
+    fun cyclesNightModeThroughSystemOnOff() {
+        assertEquals(NightMode.SYSTEM, NightMode.fromCode(null))
+        assertEquals(NightMode.ON, NightMode.next(NightMode.SYSTEM))
+        assertEquals(NightMode.OFF, NightMode.next(NightMode.ON))
+        assertEquals(NightMode.SYSTEM, NightMode.next(NightMode.OFF))
     }
 }

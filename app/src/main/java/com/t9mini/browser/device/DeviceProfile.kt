@@ -8,9 +8,14 @@ import android.os.Build
  */
 object DeviceProfile {
 
-    enum class OemProfile {
-        GENERIC,
-        SONIM
+    /**
+     * Supported OEM profiles. [nativeNavBarLabel] is non-null ONLY for brands with a dedicated
+     * native navigation-bar adapter under `device/oem/`, so Settings exposes at most one
+     * brand-matching native option alongside `Hide Sys Nav` and `Standard`.
+     */
+    enum class OemProfile(val nativeNavBarLabel: String?) {
+        GENERIC(null),
+        SONIM("Sonim Native")
     }
 
     fun detect(): OemProfile =

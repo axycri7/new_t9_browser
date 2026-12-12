@@ -95,23 +95,31 @@ class ImmersiveSoftkeyAdapter : SoftkeyBarAdapter {
 
 object SoftkeyBarAdapterFactory {
 
+    /**
+     * Returns strictly `[Hide Sys Nav, Standard]` on generic/unadapted devices, or prepends the
+     * single matching OEM native option when the current device belongs to an adapted brand.
+     */
     fun availableModes(profile: DeviceProfile.OemProfile = DeviceProfile.detect()): List<BottomBarMode> =
-        when (profile) {
-            DeviceProfile.OemProfile.SONIM -> listOf(
-                BottomBarMode.SONIM_NATIVE,
+        if (profile.nativeNavBarLabel != null) {
+            listOf(
+                BottomBarMode.OEM_NATIVE,
                 BottomBarMode.COMPACT_IMMERSIVE,
                 BottomBarMode.STANDARD
             )
-            DeviceProfile.OemProfile.GENERIC -> listOf(
+        } else {
+            listOf(
                 BottomBarMode.COMPACT_IMMERSIVE,
                 BottomBarMode.STANDARD
             )
         }
 
     fun defaultMode(profile: DeviceProfile.OemProfile = DeviceProfile.detect()): BottomBarMode =
-        when (profile) {
-            DeviceProfile.OemProfile.SONIM -> BottomBarMode.SONIM_NATIVE
-            DeviceProfile.OemProfile.GENERIC -> BottomBarMode.STANDARD
+        if (profile.nativeNavBarLabel != null) BottomBarMode.OEM_NATIVE else BottomBarMode.STANDARD
+
+    fun labelFor(mode: BottomBarMode, profile: DeviceProfile.OemProfile = DeviceProfile.detect()): String =
+        when (mode) {
+            BottomBarMode.OEM_NATIVE -> profile.nativeNavBarLabel ?: mode.defaultLabel
+            else -> mode.defaultLabel
         }
 
     fun create(
@@ -119,7 +127,7 @@ object SoftkeyBarAdapterFactory {
         mode: BottomBarMode,
         profile: DeviceProfile.OemProfile = DeviceProfile.detect()
     ): SoftkeyBarAdapter = when {
-        mode == BottomBarMode.SONIM_NATIVE && profile == DeviceProfile.OemProfile.SONIM ->
+        mode == BottomBarMode.OEM_NATIVE && profile == DeviceProfile.OemProfile.SONIM ->
             SonimSoftkeyAdapter(context)
         mode == BottomBarMode.COMPACT_IMMERSIVE ->
             ImmersiveSoftkeyAdapter()
