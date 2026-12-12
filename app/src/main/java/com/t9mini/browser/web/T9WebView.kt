@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -87,6 +90,11 @@ class T9WebView @JvmOverloads constructor(
                 listener?.onPageStarted(url)
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                injectNavEngine()
+                applyNightModeJs(nightModeEnabled)
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 injectNavEngine()
                 applyNightModeJs(nightModeEnabled)
@@ -131,6 +139,39 @@ class T9WebView @JvmOverloads constructor(
 
     fun clearFocusRing() {
         evaluateJavascript("if (window.__t9Nav) window.__t9Nav.clearFocusRing();", null)
+    }
+
+    /**
+     * Dispatches a real touch gesture into WebView at view coordinates so Chromium binds
+     * Android InputMethodManager properly when activating inputs (e.g. search boxes).
+     */
+    fun dispatchSyntheticTap(viewX: Float, viewY: Float, expectTextInput: Boolean) {
+        requestFocus()
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, viewX, viewY, 0)
+        val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, viewX, viewY, 0)
+        dispatchTouchEvent(down)
+        dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+
+        if (expectTextInput) {
+            isEditingText = true
+            listener?.onEditingStateChanged(true)
+            postDelayed({
+                requestFocus()
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
+            }, 60L)
+        }
+    }
+
+    fun exitTextInput() {
+        isEditingText = false
+        listener?.onEditingStateChanged(false)
+        evaluateJavascript("if (document.activeElement) document.activeElement.blur();", null)
+        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(windowToken, 0)
     }
 
     inner class NavJsBridge {

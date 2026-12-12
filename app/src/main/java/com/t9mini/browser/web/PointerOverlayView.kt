@@ -140,14 +140,7 @@ class PointerOverlayView @JvmOverloads constructor(
         ensureInitialized()
         val clickX = if (snapRect != null && snapTargetX >= 0f) snapTargetX else pointerX
         val clickY = if (snapRect != null && snapTargetY >= 0f) snapTargetY else pointerY
-
-        val downTime = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, clickX, clickY, 0)
-        val up = MotionEvent.obtain(downTime, downTime + 45L, MotionEvent.ACTION_UP, clickX, clickY, 0)
-        wv.dispatchTouchEvent(down)
-        wv.dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
+        wv.dispatchSyntheticTap(clickX, clickY, expectTextInput = (snapKind == "input"))
     }
 
     private fun moveBy(dx: Float, dy: Float) {

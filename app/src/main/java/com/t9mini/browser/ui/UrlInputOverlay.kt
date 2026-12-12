@@ -60,15 +60,16 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.nextFocusDownId = editText.id
         editText.nextFocusLeftId = editText.id
         editText.nextFocusRightId = editText.id
-        editText.isFocusable = true
-        editText.isFocusableInTouchMode = true
+        editText.isEnabled = false
+        editText.isFocusable = false
+        editText.isFocusableInTouchMode = false
         editText.hint = context.getString(R.string.url_hint)
         editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         editText.isSingleLine = true
         editText.imeOptions = EditorInfo.IME_ACTION_GO
         editText.setPadding(dp(4), dp(4), dp(4), dp(4))
         editText.setOnEditorActionListener { _, _, _ ->
-            submitCurrent()
+            if (isShowing()) submitCurrent()
             true
         }
         editText.addTextChangedListener(object : TextWatcher {
@@ -105,6 +106,9 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.setHintTextColor(Color.GRAY)
 
         val clean = if (initialUrl.startsWith("t9mini://")) "" else initialUrl
+        editText.isEnabled = true
+        editText.isFocusable = true
+        editText.isFocusableInTouchMode = true
         editText.setText(clean)
         editText.setSelection(clean.length)
 
@@ -126,10 +130,13 @@ class UrlInputOverlay @JvmOverloads constructor(
 
     fun hide() {
         if (visibility == View.VISIBLE) {
-            visibility = View.GONE
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.hideSoftInputFromWindow(editText.windowToken, 0)
             editText.clearFocus()
+            editText.isEnabled = false
+            editText.isFocusable = false
+            editText.isFocusableInTouchMode = false
+            visibility = View.GONE
             onDismiss?.invoke()
         }
     }

@@ -9,6 +9,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -40,13 +41,16 @@ class FindInPageBarView @JvmOverloads constructor(
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, barHeight)
         setPadding(dp(4), dp(1), dp(4), dp(1))
 
+        input.isEnabled = false
+        input.isFocusable = false
+        input.isFocusableInTouchMode = false
         input.hint = context.getString(R.string.find_hint)
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         input.isSingleLine = true
         input.imeOptions = EditorInfo.IME_ACTION_SEARCH
         input.setPadding(dp(4), 0, dp(4), 0)
         input.setOnEditorActionListener { _, _, _ ->
-            onFindNext?.invoke(true)
+            if (isShowing()) onFindNext?.invoke(true)
             true
         }
         input.addTextChangedListener(object : TextWatcher {
@@ -65,11 +69,13 @@ class FindInPageBarView @JvmOverloads constructor(
         prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
         prevBtn.setPadding(dp(4), 0, dp(4), 0)
         prevBtn.setOnClickListener { onFindNext?.invoke(false) }
+        prevBtn.isFocusable = false
 
         nextBtn.text = "▼"
         nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
         nextBtn.setPadding(dp(4), 0, dp(4), 0)
         nextBtn.setOnClickListener { onFindNext?.invoke(true) }
+        nextBtn.isFocusable = false
 
         addView(input, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         addView(countView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -95,16 +101,31 @@ class FindInPageBarView @JvmOverloads constructor(
     }
 
     fun open() {
+        input.isEnabled = true
+        input.isFocusable = true
+        input.isFocusableInTouchMode = true
         visibility = View.VISIBLE
         input.setText("")
         countView.text = "0/0"
         input.requestFocus()
+        input.post {
+            if (isShowing()) {
+                input.requestFocus()
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
     }
 
     fun close() {
         if (visibility == View.VISIBLE) {
-            visibility = View.GONE
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(input.windowToken, 0)
             input.clearFocus()
+            input.isEnabled = false
+            input.isFocusable = false
+            input.isFocusableInTouchMode = false
+            visibility = View.GONE
             onClose?.invoke()
         }
     }

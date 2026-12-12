@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import android.view.View
 import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
+import org.json.JSONObject
 
 /**
  * Coordinates both Hybrid Virtual Pointer mode and Spatial Focus Jump mode
@@ -119,8 +120,8 @@ class WebNavigationController(
             LogicalKey.LEFT -> "left"
             LogicalKey.RIGHT -> "right"
             LogicalKey.CENTER -> {
-                wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.activateFocused() : 'none'") { raw ->
-                    onCenterLabelUpdate(labelForKind(raw?.trim('"')))
+                wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.activateFocused() : '{\"found\":false}'") { raw ->
+                    handleFocusActivationResult(wv, raw)
                 }
                 return true
             }
@@ -130,6 +131,28 @@ class WebNavigationController(
             onCenterLabelUpdate(labelForKind(raw?.trim('"')))
         }
         return true
+    }
+
+    private fun handleFocusActivationResult(wv: T9WebView, raw: String?) {
+        if (raw.isNullOrBlank() || raw == "null") return
+        try {
+            val unquoted = if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                JSONObject("{\"v\":$raw}").getString("v")
+            } else {
+                raw
+            }
+            val obj = JSONObject(unquoted)
+            if (!obj.optBoolean("found", false)) return
+            val kind = obj.optString("kind", "none")
+            onCenterLabelUpdate(labelForKind(kind))
+            if (kind == "input") {
+                val density = wv.resources.displayMetrics.density.coerceAtLeast(1f)
+                val x = (obj.optDouble("cx", 0.0).toFloat() * density).coerceIn(1f, wv.width.toFloat().coerceAtLeast(1f))
+                val y = (obj.optDouble("cy", 0.0).toFloat() * density).coerceIn(1f, wv.height.toFloat().coerceAtLeast(1f))
+                wv.dispatchSyntheticTap(x, y, expectTextInput = true)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun labelForKind(kind: String?): String = when (kind) {

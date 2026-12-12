@@ -205,13 +205,29 @@
   }
 
   function activateFocused() {
-    if (!focusedEl || !document.contains(focusedEl)) return 'none';
+    if (!focusedEl || !document.contains(focusedEl)) {
+      return JSON.stringify({ found: false, kind: 'none' });
+    }
     var kind = elementKind(focusedEl);
-    try {
-      focusedEl.focus();
-      focusedEl.click();
-    } catch (e) {}
-    return kind;
+    var r = focusedEl.getBoundingClientRect();
+    var cx = (r.left + r.right) / 2;
+    var cy = (r.top + r.bottom) / 2;
+    if (kind !== 'input') {
+      try {
+        focusedEl.focus();
+        focusedEl.click();
+      } catch (e) {}
+    } else {
+      try {
+        focusedEl.focus();
+      } catch (e) {}
+    }
+    return JSON.stringify({
+      found: true,
+      kind: kind,
+      cx: cx,
+      cy: cy
+    });
   }
 
   function setNightMode(enabled) {

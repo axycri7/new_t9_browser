@@ -127,6 +127,8 @@ class MainActivity : AppCompatActivity() {
     private fun buildViewHierarchy() {
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            isFocusable = true
+            isFocusableInTouchMode = true
         }
 
         addressBar = AddressBarView(this).apply {
@@ -263,6 +265,7 @@ class MainActivity : AppCompatActivity() {
         urlInputOverlay.onDismiss = {
             editingSpeedDialSlot = -1
             setBackgroundFocusBlocked(false)
+            focusActiveWebViewIfNeeded()
             updateSoftkeyLabels()
         }
 
@@ -275,6 +278,7 @@ class MainActivity : AppCompatActivity() {
         findBar.onClose = {
             activeTab()?.webView?.clearMatches()
             setBackgroundFocusBlocked(false)
+            focusActiveWebViewIfNeeded()
             updateSoftkeyLabels()
         }
     }
@@ -388,14 +392,14 @@ class MainActivity : AppCompatActivity() {
             return if (action == KeyEvent.ACTION_DOWN) listOverlay.handleKeyDown(key) else true
         }
 
-        // 5. Text input focused inside WebView: only intercept right softkey (Back to blur)
+        // 5. Text input focused inside WebView: only intercept right softkey (Done/blur)
         val isEditingWebInput = activeTabIsWeb() && (activeTab()?.webView?.isEditingText == true)
         if (isEditingWebInput) {
             if (action == KeyEvent.ACTION_DOWN && key == LogicalKey.RIGHT_SOFTKEY) {
-                activeTab()?.webView?.evaluateJavascript(
-                    "if (document.activeElement) document.activeElement.blur();",
-                    null
-                )
+                activeTab()?.webView?.exitTextInput()
+                return true
+            }
+            if (action == KeyEvent.ACTION_UP && key == LogicalKey.RIGHT_SOFTKEY) {
                 return true
             }
             return false
@@ -547,6 +551,15 @@ class MainActivity : AppCompatActivity() {
         setBackgroundFocusBlocked(true)
         findBar.open()
         setSoftkeys("Next", "", "Close")
+    }
+
+    private fun focusActiveWebViewIfNeeded() {
+        val tab = activeTab()
+        if (tab != null && !tab.isSpeedDial) {
+            tab.webView.requestFocus()
+        } else {
+            rootLayout.requestFocus()
+        }
     }
 
     private fun setBackgroundFocusBlocked(blocked: Boolean) {
@@ -816,6 +829,9 @@ class MainActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
             ))
             navController.attachWebView(tab.webView, isSpeedDial = false)
+            if (!isAnyOverlayShowing()) {
+                tab.webView.requestFocus()
+            }
         }
         syncAddressBar(tab)
         addressBar.setTabCount(tabManager.count())
