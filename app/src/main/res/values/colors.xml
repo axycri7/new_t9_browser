@@ -7,6 +7,7 @@
     <color name="chrome_subtext_light">#AAB4C2</color>
     <color name="url_box_bg_light">#F5F7FA</color>
     <color name="url_box_text_light">#14181F</color>
+    <color name="url_progress_fill_light">#B5D3FA</color>
     <color name="progress_accent">#E02424</color>
     <color name="focus_highlight">#FF6A00</color>
     <color name="focus_fill">#26FF6A00</color>
@@ -23,6 +24,7 @@
     <color name="chrome_text_night">#DCE2EA</color>
     <color name="url_box_bg_night">#1E2229</color>
     <color name="url_box_text_night">#E3E8EF</color>
+    <color name="url_progress_fill_night">#214A8A</color>
     <color name="content_bg_night">#121418</color>
     <color name="tile_bg_night">#1C2026</color>
     <color name="tile_border_night">#363D49</color>

@@ -1,9 +1,8 @@
 <resources>
     <!-- Tailored for 480x854 px / sw225dp (~225x400dp viewport): larger readable text, tight vertical padding -->
-    <dimen name="top_bar_height">26dp</dimen>
+    <dimen name="top_bar_height">24dp</dimen>
     <dimen name="softkey_bar_height">24dp</dimen>
     <dimen name="find_bar_height">26dp</dimen>
-    <dimen name="progress_height">2dp</dimen>
     <dimen name="compact_row_height">25dp</dimen>
     <dimen name="compact_padding_h">3dp</dimen>
     <dimen name="compact_padding_v">1dp</dimen>

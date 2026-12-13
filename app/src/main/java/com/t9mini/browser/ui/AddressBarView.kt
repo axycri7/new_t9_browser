@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -18,9 +20,10 @@ import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
 
 /**
- * 26dp Opera Mini 8 style compact top bar engineered for sw225dp screens.
- * Displays vector status icon (HTTPS lock / HTTP globe / Home / Loading), larger 12.5sp title,
- * transient chord prefix indicator (#_ / *_), boxed tab counter, and 2dp loading progress strip.
+ * 24dp compact top bar engineered for small T9 screens.
+ * Displays vector status icon (HTTPS lock / HTTP globe / Home / Loading), 12.5sp title with
+ * an integrated background progress fill inside the address pill, transient chord badge,
+ * and boxed tab counter.
  */
 class AddressBarView @JvmOverloads constructor(
     context: Context,
@@ -32,8 +35,7 @@ class AddressBarView @JvmOverloads constructor(
     private val titleView = TextView(context)
     private val chordBadge = TextView(context)
     private val tabBadge = TextView(context)
-    private val progressTrack = View(context)
-    private val progressFill = View(context)
+    private var progressClipDrawable: ClipDrawable? = null
 
     private var currentProgress: Int = 0
     private var isNightMode: Boolean = false
@@ -43,7 +45,6 @@ class AddressBarView @JvmOverloads constructor(
 
     init {
         val barHeight = resources.getDimensionPixelSize(R.dimen.top_bar_height)
-        val progHeight = resources.getDimensionPixelSize(R.dimen.progress_height)
         val padH = resources.getDimensionPixelSize(R.dimen.compact_padding_h)
 
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, barHeight)
@@ -51,7 +52,7 @@ class AddressBarView @JvmOverloads constructor(
 
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(padH, 0, padH, progHeight)
+        row.setPadding(padH, 0, padH, 0)
 
         val iconSize = dp(13)
         statusIcon.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -102,12 +103,6 @@ class AddressBarView @JvmOverloads constructor(
 
         addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
-        progressTrack.setBackgroundColor(Color.TRANSPARENT)
-        addView(progressTrack, LayoutParams(LayoutParams.MATCH_PARENT, progHeight, Gravity.BOTTOM))
-
-        progressFill.setBackgroundColor(ContextCompat.getColor(context, R.color.progress_accent))
-        addView(progressFill, LayoutParams(0, progHeight, Gravity.BOTTOM or Gravity.START))
-
         applyTheme(false)
     }
 
@@ -115,20 +110,34 @@ class AddressBarView @JvmOverloads constructor(
         isNightMode = night
         val bg = ContextCompat.getColor(context, if (night) R.color.chrome_bg_night else R.color.chrome_bg_light)
         val urlBg = ContextCompat.getColor(context, if (night) R.color.url_box_bg_night else R.color.url_box_bg_light)
+        val urlProgress = ContextCompat.getColor(
+            context,
+            if (night) R.color.url_progress_fill_night else R.color.url_progress_fill_light
+        )
         val urlText = ContextCompat.getColor(context, if (night) R.color.url_box_text_night else R.color.url_box_text_light)
         val chromeText = ContextCompat.getColor(context, if (night) R.color.chrome_text_night else R.color.chrome_text_light)
+        val radius = dp(2).toFloat()
 
         setBackgroundColor(bg)
-        titleView.background = GradientDrawable().apply {
+        val basePill = GradientDrawable().apply {
             setColor(urlBg)
-            cornerRadius = dp(2).toFloat()
+            cornerRadius = radius
         }
+        val fillPill = GradientDrawable().apply {
+            setColor(urlProgress)
+            cornerRadius = radius
+        }
+        val clip = ClipDrawable(fillPill, Gravity.START, ClipDrawable.HORIZONTAL).apply {
+            level = progressToLevel(currentProgress)
+        }
+        progressClipDrawable = clip
+        titleView.background = LayerDrawable(arrayOf(basePill, clip))
         titleView.setTextColor(urlText)
         tabBadge.setTextColor(chromeText)
         tabBadge.background = GradientDrawable().apply {
             setColor(Color.TRANSPARENT)
             setStroke(dp(1), chromeText)
-            cornerRadius = dp(2).toFloat()
+            cornerRadius = radius
         }
         chordBadge.setTextColor(ContextCompat.getColor(context, R.color.focus_highlight))
     }
@@ -161,19 +170,11 @@ class AddressBarView @JvmOverloads constructor(
 
     fun setProgress(progress: Int) {
         currentProgress = progress.coerceIn(0, 100)
-        val lp = progressFill.layoutParams
-        lp.width = if (currentProgress in 1..99) {
-            (width * currentProgress) / 100
-        } else {
-            0
-        }
-        progressFill.layoutParams = lp
+        progressClipDrawable?.level = progressToLevel(currentProgress)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        setProgress(currentProgress)
-    }
+    private fun progressToLevel(progress: Int): Int =
+        if (progress in 1..99) progress * 100 else 0
 
     private fun dp(value: Int): Int =
         UiMetrics.dpToPx(value, resources.displayMetrics.density)
