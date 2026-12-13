@@ -68,9 +68,8 @@ class ListOverlayView @JvmOverloads constructor(
     private var onSelectCallback: ((RowItem, Int) -> Unit)? = null
     private var onSecondaryCallback: ((RowItem?, Int) -> Unit)? = null
     private var onCenterShortcutCallback: (() -> Unit)? = null
-    private var onBackCallback: (() -> Unit)? = null
+    private var onRequestDismissCallback: (() -> Unit)? = null
     var onSelectionChanged: (() -> Unit)? = null
-    var onDismiss: (() -> Unit)? = null
 
     init {
         orientation = VERTICAL
@@ -107,7 +106,7 @@ class ListOverlayView @JvmOverloads constructor(
         onSelect: (RowItem, Int) -> Unit,
         onSecondary: ((RowItem?, Int) -> Unit)? = null,
         onCenterShortcut: (() -> Unit)? = null,
-        onBack: (() -> Unit)? = null,
+        onRequestDismiss: (() -> Unit)? = null,
         tabs: List<String> = emptyList(),
         activeTab: Int = 0,
         onTabChanged: ((Int) -> Unit)? = null
@@ -123,12 +122,14 @@ class ListOverlayView @JvmOverloads constructor(
         onSelectCallback = onSelect
         onSecondaryCallback = onSecondary
         onCenterShortcutCallback = onCenterShortcut
-        onBackCallback = onBack
+        onRequestDismissCallback = onRequestDismiss
 
         rebuild()
         visibility = View.VISIBLE
         bringToFront()
     }
+
+    fun getSelectedIndex(): Int = selectedIndex
 
     fun updateTabContent(
         activeTab: Int,
@@ -154,7 +155,6 @@ class ListOverlayView @JvmOverloads constructor(
     fun hide() {
         if (visibility == View.VISIBLE) {
             visibility = View.GONE
-            onDismiss?.invoke()
         }
     }
 
@@ -218,12 +218,7 @@ class ListOverlayView @JvmOverloads constructor(
                 true
             }
             LogicalKey.RIGHT_SOFTKEY -> {
-                val customBack = onBackCallback
-                if (customBack != null) {
-                    customBack.invoke()
-                } else {
-                    hide()
-                }
+                onRequestDismissCallback?.invoke()
                 true
             }
             else -> true

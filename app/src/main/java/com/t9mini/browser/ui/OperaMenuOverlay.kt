@@ -48,12 +48,12 @@ class OperaMenuOverlay @JvmOverloads constructor(
     private var nightMode: Boolean = false
 
     var onSelect: ((MenuItem) -> Unit)? = null
-    var onDismiss: (() -> Unit)? = null
+    var onRequestDismiss: (() -> Unit)? = null
 
     init {
         visibility = View.GONE
         setBackgroundColor(Color.parseColor("#66000000"))
-        setOnClickListener { hide() }
+        setOnClickListener { onRequestDismiss?.invoke() }
         isFocusable = false
         isFocusableInTouchMode = false
 
@@ -90,7 +90,6 @@ class OperaMenuOverlay @JvmOverloads constructor(
         if (visibility == View.VISIBLE) {
             sameKeyGuard.clear()
             visibility = View.GONE
-            onDismiss?.invoke()
         }
     }
 
@@ -104,7 +103,6 @@ class OperaMenuOverlay @JvmOverloads constructor(
         val digit = KeyMapConfig.digitValue(key)
         if (digit in 1..9 && digit <= items.size) {
             val chosen = items[digit - 1]
-            hide()
             onSelect?.invoke(chosen)
             return true
         }
@@ -125,14 +123,13 @@ class OperaMenuOverlay @JvmOverloads constructor(
             }
             LogicalKey.CENTER -> {
                 items.getOrNull(selectedIndex)?.let { chosen ->
-                    hide()
                     onSelect?.invoke(chosen)
                 }
                 true
             }
             // Anti-mispress: Left Softkey never confirms item #1; safely dismisses menu instead
             LogicalKey.LEFT_SOFTKEY, LogicalKey.RIGHT_SOFTKEY -> {
-                hide()
+                onRequestDismiss?.invoke()
                 true
             }
             else -> true
@@ -159,7 +156,6 @@ class OperaMenuOverlay @JvmOverloads constructor(
             row.gravity = Gravity.CENTER_VERTICAL
             row.setPadding(dp(4), 0, dp(4), 0)
             row.setOnClickListener {
-                hide()
                 onSelect?.invoke(item)
             }
             row.isFocusable = false

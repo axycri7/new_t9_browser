@@ -45,7 +45,7 @@ class UrlInputOverlay @JvmOverloads constructor(
     var faviconManager: FaviconManager? = null
     var onQuerySuggestions: ((String) -> List<Pair<String, String>>)? = null
     var onSubmitUrl: ((String) -> Unit)? = null
-    var onDismiss: (() -> Unit)? = null
+    var onRequestDismiss: (() -> Unit)? = null
 
     init {
         orientation = VERTICAL
@@ -148,7 +148,6 @@ class UrlInputOverlay @JvmOverloads constructor(
             editText.isFocusable = false
             editText.isFocusableInTouchMode = false
             visibility = View.GONE
-            onDismiss?.invoke()
         }
     }
 
@@ -163,7 +162,6 @@ class UrlInputOverlay @JvmOverloads constructor(
         } else {
             editText.text?.toString().orEmpty()
         }
-        hide()
         onSubmitUrl?.invoke(target)
     }
 
@@ -187,17 +185,14 @@ class UrlInputOverlay @JvmOverloads constructor(
                 }
                 true // Always consume to prevent FocusFinder escaping overlay
             }
-            LogicalKey.LEFT -> {
-                val len = editText.text?.length ?: 0
-                val sel = editText.selectionStart
-                // Consume at start boundary so FocusFinder cannot leave EditText
-                len == 0 || sel <= 0
-            }
-            LogicalKey.RIGHT -> {
-                val len = editText.text?.length ?: 0
-                val sel = editText.selectionEnd
-                // Consume at end boundary so FocusFinder cannot leave EditText
-                len == 0 || sel >= len
+            LogicalKey.LEFT, LogicalKey.RIGHT -> {
+                // If a suggestion row was highlighted, clear it so the user edits the text box;
+                // always return false so native EditText + IME handle selectAll collapse and cursor motion.
+                if (selectedSuggestion >= 0) {
+                    selectedSuggestion = -1
+                    renderSuggestions()
+                }
+                false
             }
             LogicalKey.LEFT_SOFTKEY -> {
                 submitCurrent()
@@ -215,7 +210,7 @@ class UrlInputOverlay @JvmOverloads constructor(
                 }
             }
             LogicalKey.RIGHT_SOFTKEY -> {
-                hide()
+                onRequestDismiss?.invoke()
                 true
             }
             else -> false // Let T9 keys / letters / Backspace flow into EditText & IME

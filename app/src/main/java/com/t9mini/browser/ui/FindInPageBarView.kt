@@ -41,6 +41,11 @@ class FindInPageBarView @JvmOverloads constructor(
         layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, barHeight)
         setPadding(dp(4), dp(1), dp(4), dp(1))
 
+        input.id = View.generateViewId()
+        input.nextFocusUpId = input.id
+        input.nextFocusDownId = input.id
+        input.nextFocusLeftId = input.id
+        input.nextFocusRightId = input.id
         input.isEnabled = false
         input.isFocusable = false
         input.isFocusableInTouchMode = false
@@ -126,7 +131,6 @@ class FindInPageBarView @JvmOverloads constructor(
             input.isFocusable = false
             input.isFocusableInTouchMode = false
             visibility = View.GONE
-            onClose?.invoke()
         }
     }
 
