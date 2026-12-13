@@ -21,6 +21,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -145,9 +146,10 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        prefs = BrowserPrefs(this)
+        syncAppCompatNightMode()
         super.onCreate(savedInstanceState)
 
-        prefs = BrowserPrefs(this)
         db = BrowserDatabaseHelper(this)
         downloadHelper = DownloadHelper(this, db)
         faviconManager = FaviconManager(this)
@@ -844,7 +846,18 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         NightMode.ON -> true
         NightMode.OFF -> false
         NightMode.SYSTEM ->
-            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            (applicationContext.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun syncAppCompatNightMode() {
+        val targetMode = when (prefs.nightMode) {
+            NightMode.ON -> AppCompatDelegate.MODE_NIGHT_YES
+            NightMode.OFF -> AppCompatDelegate.MODE_NIGHT_NO
+            NightMode.SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        }
+        if (delegate.localNightMode != targetMode) {
+            delegate.localNightMode = targetMode
+        }
     }
 
     override fun reloadOrStopActiveTab() {
@@ -960,6 +973,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     }
 
     override fun applyGlobalThemeAndSettings() {
+        syncAppCompatNightMode()
         val night = isNightActive()
         addressBar.applyTheme(night)
         softkeyBar.applyTheme(night)
@@ -971,6 +985,9 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         navController.setMode(prefs.navMode)
 
         for (tab in tabManager.allTabs()) {
+            // Propagate updated DayNight uiMode configuration to every tab (including detached
+            // background tabs) so Chromium WebView updates `prefers-color-scheme` immediately.
+            tab.webView.dispatchConfigurationChanged(resources.configuration)
             tab.webView.applySettings(
                 night,
                 prefs.zoomMode,

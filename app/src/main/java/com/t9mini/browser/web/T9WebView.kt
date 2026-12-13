@@ -182,7 +182,7 @@ class T9WebView @JvmOverloads constructor(
                     view.clearHistory()
                 }
                 injectNavEngine()
-                applyNightModeJs(nightModeEnabled)
+                applyNightMode(nightModeEnabled)
                 applySingleColumnJs(singleColumnEnabled)
             }
 
@@ -197,7 +197,7 @@ class T9WebView @JvmOverloads constructor(
                     view.clearHistory()
                 }
                 injectNavEngine()
-                applyNightModeJs(nightModeEnabled)
+                applyNightMode(nightModeEnabled)
                 applySingleColumnJs(singleColumnEnabled)
                 applyNativePageZoomIfNeeded()
                 listener?.onPageFinished(url, view.title.orEmpty())
@@ -271,7 +271,7 @@ class T9WebView @JvmOverloads constructor(
         settings.useWideViewPort = !singleColumn
         settings.loadsImagesAutomatically = !blockImages
         settings.blockNetworkImage = blockImages
-        applyNightModeJs(nightMode)
+        applyNightMode(nightMode)
         applySingleColumnJs(singleColumn)
 
         val zoomChanged = (prevZoomMode != zoomMode) || (prevZoomPercent != clamped)
@@ -308,9 +308,24 @@ class T9WebView @JvmOverloads constructor(
         }
     }
 
-    fun applyNightModeJs(enabled: Boolean) {
+    /**
+     * Applies webpage dark mode natively on API 29+ (avoiding JS CSS hacks where Chromium handles
+     * `prefers-color-scheme` and algorithmic darkening natively), with JS fallback on API 22..28.
+     */
+    fun applyNightMode(enabled: Boolean) {
         nightModeEnabled = enabled
-        evaluateJavascript("if (window.__t9Nav) window.__t9Nav.setNightMode($enabled);", null)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                settings.isAlgorithmicDarkeningAllowed = enabled
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                @Suppress("DEPRECATION")
+                settings.forceDark = if (enabled) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+            }
+            else -> {
+                evaluateJavascript("if (window.__t9Nav) window.__t9Nav.setNightMode($enabled);", null)
+            }
+        }
     }
 
     fun applySingleColumnJs(enabled: Boolean) {
