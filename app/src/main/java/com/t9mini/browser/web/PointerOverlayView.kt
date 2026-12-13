@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -12,11 +13,11 @@ import android.view.Choreographer
 import android.view.View
 
 /**
- * Pure free-moving virtual mouse cursor overlay (no snapping or focus boxes —
- * spatial link jumping belongs exclusively to Focus mode).
- * - Immediate small step on D-pad press + smooth 60fps accelerated glide while held
- * - Edge auto-scrolling when approaching viewport borders
- * - Clicks the exact pixel under the cursor tip
+ * Native Canvas overlay above WebView supporting two strictly separated visual modes:
+ * - **Pointer mode** (`showCursor = true`): pure free-moving virtual mouse arrow (no snapping/boxes)
+ *   with immediate press nudge, 60fps accelerated glide, and edge auto-scrolling.
+ * - **Focus mode** (`showCursor = false`): CSP-proof multi-rect orange highlight box drawn directly
+ *   on Android Canvas from `getClientRects()`, immune to `style-src 'self'` CSP restrictions.
  */
 class PointerOverlayView @JvmOverloads constructor(
     context: Context,
@@ -28,6 +29,14 @@ class PointerOverlayView @JvmOverloads constructor(
     var pointerY: Float = -1f
         private set
 
+    var showCursor: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
     private var activeDx: Int = 0
     private var activeDy: Int = 0
     private var isGliding: Boolean = false
@@ -35,6 +44,9 @@ class PointerOverlayView @JvmOverloads constructor(
     private var lastFrameMs: Long = 0L
 
     private var targetWebView: T9WebView? = null
+    private var focusTarget: WebTargetInfo? = null
+    private var focusCaptureScrollX: Int = 0
+    private var focusCaptureScrollY: Int = 0
     var onTopBoundaryUp: (() -> Unit)? = null
 
     private val cursorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -47,7 +59,22 @@ class PointerOverlayView @JvmOverloads constructor(
         strokeJoin = Paint.Join.ROUND
         color = Color.BLACK
     }
+    private val focusFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#28FF6A00")
+    }
+    private val focusOuterStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(3.4f)
+        color = Color.parseColor("#CCFFFFFF")
+    }
+    private val focusStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dp(2.0f)
+        color = Color.parseColor("#FF6A00")
+    }
     private val cursorPath = Path()
+    private val drawRect = RectF()
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -78,8 +105,23 @@ class PointerOverlayView @JvmOverloads constructor(
 
     fun attachWebView(webView: T9WebView?) {
         targetWebView = webView
+        focusTarget = null
         stopAllMotion()
         invalidate()
+    }
+
+    fun setFocusHighlight(target: WebTargetInfo?) {
+        focusTarget = target
+        val wv = targetWebView
+        focusCaptureScrollX = wv?.scrollX ?: 0
+        focusCaptureScrollY = wv?.scrollY ?: 0
+        invalidate()
+    }
+
+    fun onWebViewScrolled() {
+        if (focusTarget != null) {
+            invalidate()
+        }
     }
 
     fun onDirectionDown(dx: Int, dy: Int, isRepeat: Boolean) {
@@ -192,6 +234,13 @@ class PointerOverlayView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (visibility != VISIBLE) return
+
+        // Focus mode: CSP-proof native multi-rect orange highlight box
+        if (!showCursor) {
+            drawFocusHighlight(canvas)
+            return
+        }
+
         ensureInitialized()
 
         val x = pointerX
@@ -211,6 +260,41 @@ class PointerOverlayView @JvmOverloads constructor(
         // Solid white fill + bold black outline for maximum contrast on any background
         canvas.drawPath(cursorPath, cursorFillPaint)
         canvas.drawPath(cursorPath, cursorStrokePaint)
+    }
+
+    private fun drawFocusHighlight(canvas: Canvas) {
+        val target = focusTarget ?: return
+        val wv = targetWebView ?: return
+        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+        val dx = (focusCaptureScrollX - wv.scrollX).toFloat()
+        val dy = (focusCaptureScrollY - wv.scrollY).toFloat()
+        val pad = dp(2f)
+        val radius = dp(2.5f)
+
+        val segments = target.rectsCss
+        if (segments.isNotEmpty()) {
+            for (seg in segments) {
+                val left = seg.left * scale + dx - pad
+                val top = seg.top * scale + dy - pad
+                val right = seg.right * scale + dx + pad
+                val bottom = seg.bottom * scale + dy + pad
+                if (bottom < 0f || top > height || right < 0f || left > width) continue
+                drawRect.set(left, top, right, bottom)
+                canvas.drawRoundRect(drawRect, radius, radius, focusFillPaint)
+                canvas.drawRoundRect(drawRect, radius, radius, focusOuterStrokePaint)
+                canvas.drawRoundRect(drawRect, radius, radius, focusStrokePaint)
+            }
+        } else {
+            val left = target.leftCss * scale + dx - pad
+            val top = target.topCss * scale + dy - pad
+            val right = target.rightCss * scale + dx + pad
+            val bottom = target.bottomCss * scale + dy + pad
+            if (bottom < 0f || top > height || right < 0f || left > width) return
+            drawRect.set(left, top, right, bottom)
+            canvas.drawRoundRect(drawRect, radius, radius, focusFillPaint)
+            canvas.drawRoundRect(drawRect, radius, radius, focusOuterStrokePaint)
+            canvas.drawRoundRect(drawRect, radius, radius, focusStrokePaint)
+        }
     }
 
     private fun ensureInitialized() {

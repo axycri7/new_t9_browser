@@ -232,7 +232,7 @@ class T9WebView @JvmOverloads constructor(
 
     override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
         super.onScrollChanged(l, t, oldl, oldt)
-        if (t != oldt) {
+        if (t != oldt || l != oldl) {
             listener?.onScrollChanged(t, oldt)
         }
     }

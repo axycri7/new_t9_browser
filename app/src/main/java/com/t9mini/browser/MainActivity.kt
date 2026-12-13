@@ -424,6 +424,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
                 tab.isLoading = true
                 tab.progress = 10
                 if (tab === activeTab()) {
+                    navController.onPageStarted()
                     syncAddressBar(tab)
                     addressBar.setProgress(10)
                     refreshSoftkeys()
@@ -441,6 +442,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
                     syncAddressBar(tab)
                     addressBar.setProgress(0)
                     refreshSoftkeys()
+                    navController.onPageReady()
                     if (screenStack.isEmpty()) wv.requestFocus()
                 }
             }
@@ -485,7 +487,9 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             }
 
             override fun onScrollChanged(scrollY: Int, oldScrollY: Int) {
-                if (wv != activeTab()?.webView || !activeTabIsWeb() || screenStack.isNotEmpty()) return
+                if (wv != activeTab()?.webView || !activeTabIsWeb()) return
+                navController.onWebViewScrolled()
+                if (screenStack.isNotEmpty()) return
                 if (!prefs.autoHideTopBar || isFullscreenLocked) return
                 val dy = scrollY - oldScrollY
                 if (scrollY <= 12) {

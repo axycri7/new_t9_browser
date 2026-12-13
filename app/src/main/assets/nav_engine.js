@@ -9,14 +9,6 @@
   function vvWidth() { return (window.visualViewport && window.visualViewport.width) || window.innerWidth || 225; }
   function vvHeight() { return (window.visualViewport && window.visualViewport.height) || window.innerHeight || 400; }
 
-  function ensureStyle() {
-    if (document.getElementById('__t9_nav_style')) return;
-    var st = document.createElement('style');
-    st.id = '__t9_nav_style';
-    st.textContent = '.__t9_focused { outline: 2px solid #FF6A00 !important; outline-offset: 1px !important; box-shadow: 0 0 0 1px #FFFFFF, 0 0 0 3px #FF6A00 !important; background-color: rgba(255, 106, 0, 0.16) !important; }';
-    (document.head || document.documentElement).appendChild(st);
-  }
-
   function isVisible(el) {
     if (!el || el.disabled) return false;
     var style = window.getComputedStyle(el);
@@ -231,20 +223,12 @@
   }
 
   function clearFocusRing() {
-    if (focusedEl) {
-      focusedEl.classList.remove('__t9_focused');
-      focusedEl = null;
-    }
+    focusedEl = null;
   }
 
   function setFocused(el) {
-    ensureStyle();
-    if (focusedEl && focusedEl !== el) {
-      focusedEl.classList.remove('__t9_focused');
-    }
     focusedEl = el;
     if (focusedEl) {
-      focusedEl.classList.add('__t9_focused');
       if (focusedEl.scrollIntoView) {
         try {
           focusedEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -279,7 +263,6 @@
   }
 
   function moveFocus(dir) {
-    ensureStyle();
     var els = getInteractiveElements();
     var vh = window.innerHeight || 400;
     var vw = window.innerWidth || 225;
@@ -313,24 +296,39 @@
       var primary = 0;
       var ortho = 0;
       if (dir === 'down') {
-        if (dy <= 2) continue;
-        primary = dy;
-        ortho = Math.abs(dx);
+        if (dy <= 2 || r.bottom <= curRect.bottom + 1) continue;
+        // Edge-to-edge gap + overlap-aware orthogonal distance so wide links directly below are never skipped
+        primary = Math.max(0, r.top - curRect.bottom);
+        if (primary === 0) primary = dy * 0.5;
+        if (r.right < curRect.left) ortho = curRect.left - r.right;
+        else if (r.left > curRect.right) ortho = r.left - curRect.right;
+        else ortho = 0;
       } else if (dir === 'up') {
-        if (dy >= -2) continue;
-        primary = -dy;
-        ortho = Math.abs(dx);
+        if (dy >= -2 || r.top >= curRect.top - 1) continue;
+        primary = Math.max(0, curRect.top - r.bottom);
+        if (primary === 0) primary = (-dy) * 0.5;
+        if (r.right < curRect.left) ortho = curRect.left - r.right;
+        else if (r.left > curRect.right) ortho = r.left - curRect.right;
+        else ortho = 0;
       } else if (dir === 'right') {
-        if (dx <= 2) continue;
-        primary = dx;
-        ortho = Math.abs(dy);
+        if (dx <= 2 || r.right <= curRect.right + 1) continue;
+        primary = Math.max(0, r.left - curRect.right);
+        if (primary === 0) primary = dx * 0.5;
+        if (r.bottom < curRect.top) ortho = curRect.top - r.bottom;
+        else if (r.top > curRect.bottom) ortho = r.top - curRect.bottom;
+        else ortho = 0;
       } else if (dir === 'left') {
-        if (dx >= -2) continue;
-        primary = -dx;
-        ortho = Math.abs(dy);
+        if (dx >= -2 || r.left >= curRect.left - 1) continue;
+        primary = Math.max(0, curRect.left - r.right);
+        if (primary === 0) primary = (-dx) * 0.5;
+        if (r.bottom < curRect.top) ortho = curRect.top - r.bottom;
+        else if (r.top > curRect.bottom) ortho = r.top - curRect.bottom;
+        else ortho = 0;
       }
 
-      var score = primary + ortho * 2.4;
+      // Tie-break overlapping items gently by center alignment without penalizing wide links
+      var tieBreak = (dir === 'up' || dir === 'down') ? Math.abs(dx) * 0.08 : Math.abs(dy) * 0.08;
+      var score = primary + ortho * 2.5 + tieBreak;
       if (score < bestScore && isNotOccluded(cand, r)) {
         bestScore = score;
         bestEl = cand;

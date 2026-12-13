@@ -45,12 +45,49 @@ class WebNavigationController(
         if (mode == NavMode.POINTER) {
             focusedTarget = null
             webView?.clearFocusRing()
-            pointerOverlay.visibility = View.VISIBLE
+            pointerOverlay.setFocusHighlight(null)
+            pointerOverlay.showCursor = true
+            pointerOverlay.visibility = if (webView != null) View.VISIBLE else View.GONE
             onCenterLabelUpdate("Click")
         } else {
             pointerOverlay.stopAllMotion()
-            pointerOverlay.visibility = View.GONE
+            pointerOverlay.showCursor = false
+            pointerOverlay.visibility = if (webView != null) View.VISIBLE else View.GONE
             onCenterLabelUpdate("Select")
+            // Immediately highlight the first visible link when entering Focus mode on a webpage
+            webView?.let { wv ->
+                if (focusedTarget == null) {
+                    requestInitialFocus(wv)
+                } else {
+                    pointerOverlay.setFocusHighlight(focusedTarget)
+                }
+            }
+        }
+    }
+
+    fun onPageStarted() {
+        focusedTarget = null
+        pointerOverlay.setFocusHighlight(null)
+    }
+
+    fun onPageReady() {
+        val wv = webView ?: return
+        if (navMode == NavMode.FOCUS && focusedTarget == null) {
+            requestInitialFocus(wv)
+        }
+    }
+
+    fun onWebViewScrolled() {
+        pointerOverlay.onWebViewScrolled()
+    }
+
+    private fun requestInitialFocus(wv: T9WebView) {
+        wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.moveFocus('down') : '{\"found\":false}'") { raw ->
+            if (navMode != NavMode.FOCUS || wv !== webView) return@evaluateJavascript
+            val target = WebTargetInfo.parseFromJs(raw)
+            focusedTarget = target
+            pointerOverlay.setFocusHighlight(target)
+            onCenterLabelUpdate(labelForKind(target?.kind))
         }
     }
 
@@ -217,10 +254,12 @@ class WebNavigationController(
         val prevTarget = focusedTarget
         val prevScrollY = wv.scrollY
         wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.moveFocus('$dir') : '{\"found\":false}'") { raw ->
+            if (navMode != NavMode.FOCUS || wv !== webView) return@evaluateJavascript
             val target = WebTargetInfo.parseFromJs(raw)
             val stuckAtTop = dir == "up" && prevScrollY <= 4 && wv.scrollY <= 4 &&
                 (target == null || (prevTarget != null && target.cxCss == prevTarget.cxCss && target.cyCss == prevTarget.cyCss))
             focusedTarget = target
+            pointerOverlay.setFocusHighlight(target)
             onCenterLabelUpdate(labelForKind(target?.kind))
             if (stuckAtTop) {
                 onTopBoundaryUp()
@@ -232,6 +271,7 @@ class WebNavigationController(
     private fun handleFocusActivationResult(wv: T9WebView, raw: String?) {
         val target = WebTargetInfo.parseFromJs(raw) ?: return
         focusedTarget = target
+        pointerOverlay.setFocusHighlight(target)
         onCenterLabelUpdate(labelForKind(target.kind))
         if (target.kind == "input") {
             val scale = wv.currentWebScale.coerceAtLeast(0.5f)
