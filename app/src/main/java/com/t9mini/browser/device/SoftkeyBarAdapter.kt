@@ -7,23 +7,39 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.t9mini.browser.data.BottomBarMode
+import com.t9mini.browser.device.DeviceProfile.CenterSlotRole
 import com.t9mini.browser.device.oem.SonimSoftkeyAdapter
+import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 import com.t9mini.browser.ui.SoftkeyBarView
+import com.t9mini.browser.ui.navigation.SoftkeySpec
 
 /**
  * Generic abstraction for bottom softkey presentation, fullscreen immersion,
- * and system bar insets. Keeps MainActivity decoupled from OEM-specific SystemUI protocols.
+ * and system bar insets. Keeps MainActivity and UiScreens decoupled from OEM hardware layouts.
  */
 interface SoftkeyBarAdapter {
+    val centerSlotRole: CenterSlotRole
+    val centerTapKey: LogicalKey
+        get() = if (centerSlotRole == CenterSlotRole.DEDICATED_SHORTCUT) {
+            LogicalKey.CENTER_SOFTKEY
+        } else {
+            LogicalKey.CENTER
+        }
+
     fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean)
     fun computeTopInset(statusBarTop: Int, fullscreen: Boolean): Int = if (fullscreen) 0 else statusBarTop
     fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int
-    fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String)
-    fun setCenterLabel(inAppSoftkeyBar: SoftkeyBarView, center: String)
+    fun render(inAppSoftkeyBar: SoftkeyBarView, spec: SoftkeySpec)
+    fun updateOkHint(inAppSoftkeyBar: SoftkeyBarView, okHint: String)
     fun onResume(rootView: View) = Unit
     fun onPause() = Unit
     fun onWindowFocusGained(rootView: View) = Unit
     fun onDetach() = Unit
+}
+
+internal fun resolveCenterLabel(spec: SoftkeySpec, role: CenterSlotRole): String = when (role) {
+    CenterSlotRole.DPAD_OK_HINT -> spec.okHint
+    CenterSlotRole.DEDICATED_SHORTCUT -> spec.centerShortcut
 }
 
 internal fun applyTrueFullscreenWindow(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView) {
@@ -38,7 +54,9 @@ internal fun applyTrueFullscreenWindow(window: Window, rootView: View, inAppSoft
 /**
  * Generic adapter: displays in-app 24dp SoftkeyBarView above standard system navigation bar.
  */
-class StandardSoftkeyAdapter : SoftkeyBarAdapter {
+class StandardSoftkeyAdapter(
+    override val centerSlotRole: CenterSlotRole = CenterSlotRole.DPAD_OK_HINT
+) : SoftkeyBarAdapter {
     override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean) {
         if (fullscreen) {
             applyTrueFullscreenWindow(window, rootView, inAppSoftkeyBar)
@@ -54,12 +72,14 @@ class StandardSoftkeyAdapter : SoftkeyBarAdapter {
     override fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int =
         if (fullscreen) imeBottom else maxOf(navBarBottom, imeBottom)
 
-    override fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String) {
-        inAppSoftkeyBar.setLabels(left, center, right)
+    override fun render(inAppSoftkeyBar: SoftkeyBarView, spec: SoftkeySpec) {
+        inAppSoftkeyBar.setLabels(spec.left, resolveCenterLabel(spec, centerSlotRole), spec.right)
     }
 
-    override fun setCenterLabel(inAppSoftkeyBar: SoftkeyBarView, center: String) {
-        inAppSoftkeyBar.setCenterLabel(center)
+    override fun updateOkHint(inAppSoftkeyBar: SoftkeyBarView, okHint: String) {
+        if (centerSlotRole == CenterSlotRole.DPAD_OK_HINT) {
+            inAppSoftkeyBar.setCenterLabel(okHint)
+        }
     }
 }
 
@@ -67,7 +87,9 @@ class StandardSoftkeyAdapter : SoftkeyBarAdapter {
  * Generic immersive adapter: hides system navigation bar to reclaim screen height on non-touch
  * T9 devices (Keitai, Sonim, Qin, etc.) while keeping the 24dp Opera Mini softkey bar flush at bottom.
  */
-class ImmersiveSoftkeyAdapter : SoftkeyBarAdapter {
+class ImmersiveSoftkeyAdapter(
+    override val centerSlotRole: CenterSlotRole = CenterSlotRole.DPAD_OK_HINT
+) : SoftkeyBarAdapter {
     override fun applyWindowMode(window: Window, rootView: View, inAppSoftkeyBar: SoftkeyBarView, fullscreen: Boolean) {
         if (fullscreen) {
             applyTrueFullscreenWindow(window, rootView, inAppSoftkeyBar)
@@ -84,12 +106,14 @@ class ImmersiveSoftkeyAdapter : SoftkeyBarAdapter {
 
     override fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int = imeBottom
 
-    override fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String) {
-        inAppSoftkeyBar.setLabels(left, center, right)
+    override fun render(inAppSoftkeyBar: SoftkeyBarView, spec: SoftkeySpec) {
+        inAppSoftkeyBar.setLabels(spec.left, resolveCenterLabel(spec, centerSlotRole), spec.right)
     }
 
-    override fun setCenterLabel(inAppSoftkeyBar: SoftkeyBarView, center: String) {
-        inAppSoftkeyBar.setCenterLabel(center)
+    override fun updateOkHint(inAppSoftkeyBar: SoftkeyBarView, okHint: String) {
+        if (centerSlotRole == CenterSlotRole.DPAD_OK_HINT) {
+            inAppSoftkeyBar.setCenterLabel(okHint)
+        }
     }
 }
 
@@ -126,12 +150,15 @@ object SoftkeyBarAdapterFactory {
         context: Context,
         mode: BottomBarMode,
         profile: DeviceProfile.OemProfile = DeviceProfile.detect()
-    ): SoftkeyBarAdapter = when {
-        mode == BottomBarMode.OEM_NATIVE && profile == DeviceProfile.OemProfile.SONIM ->
-            SonimSoftkeyAdapter(context)
-        mode == BottomBarMode.COMPACT_IMMERSIVE ->
-            ImmersiveSoftkeyAdapter()
-        else ->
-            StandardSoftkeyAdapter()
+    ): SoftkeyBarAdapter {
+        val role = profile.capabilities.centerSlotRole
+        return when {
+            mode == BottomBarMode.OEM_NATIVE && profile == DeviceProfile.OemProfile.SONIM ->
+                SonimSoftkeyAdapter(context)
+            mode == BottomBarMode.COMPACT_IMMERSIVE ->
+                ImmersiveSoftkeyAdapter(role)
+            else ->
+                StandardSoftkeyAdapter(role)
+        }
     }
 }

@@ -20,9 +20,9 @@ class MenuScreen(
     private val triggerKey: LogicalKey = LogicalKey.LEFT_SOFTKEY
 ) : UiScreen {
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = "",
-        center = if (hasDedicatedCenterSoftkey) "" else "Select",
+        okHint = "Select",
         right = "Close"
     )
 

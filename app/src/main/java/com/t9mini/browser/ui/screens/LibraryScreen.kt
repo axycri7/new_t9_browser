@@ -19,9 +19,9 @@ class LibraryScreen(
     private var activeTab: LibraryTab = initialTab
     private var savedSelection: Int = 0
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = if (activeTab == LibraryTab.HISTORY) "Clear" else "Del",
-        center = if (hasDedicatedCenterSoftkey) "" else "Open",
+        okHint = "Open",
         right = "Back"
     )
 

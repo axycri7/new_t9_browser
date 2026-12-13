@@ -16,9 +16,9 @@ class PageInfoScreen(
     private val canShare: Boolean =
         !tab.isSpeedDial && (tab.url.startsWith("http://") || tab.url.startsWith("https://"))
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = if (canShare) "Share" else "",
-        center = if (hasDedicatedCenterSoftkey) "" else "Copy",
+        okHint = "Copy",
         right = "Back"
     )
 

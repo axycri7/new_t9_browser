@@ -40,7 +40,6 @@ interface BrowserHost {
     val urlInputOverlay: UrlInputOverlay
     val findBar: FindInPageBarView
 
-    val hasDedicatedCenterSoftkey: Boolean
     var lastLibraryTab: LibraryTab
 
     fun activeTab(): BrowserTab?

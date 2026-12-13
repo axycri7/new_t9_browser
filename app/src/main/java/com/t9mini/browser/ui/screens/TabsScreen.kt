@@ -14,9 +14,10 @@ class TabsScreen(
 
     private var savedSelection: Int = -1
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = "Close",
-        center = if (hasDedicatedCenterSoftkey) "New Tab" else "Open",
+        okHint = "Open",
+        centerShortcut = "New Tab",
         right = "Back"
     )
 

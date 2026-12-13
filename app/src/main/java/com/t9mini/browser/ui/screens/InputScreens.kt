@@ -16,9 +16,8 @@ class AddressInputScreen(
     private val initialUrl: String
 ) : UiScreen {
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = "Go",
-        center = "",
         right = "Cancel"
     )
 
@@ -62,9 +61,9 @@ class FindInPageScreen(
     private val host: BrowserHost
 ) : UiScreen {
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = "Next",
-        center = if (hasDedicatedCenterSoftkey) "Prev" else "",
+        centerShortcut = "Prev",
         right = "Close"
     )
 

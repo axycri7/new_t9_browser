@@ -2,6 +2,7 @@ package com.t9mini.browser.device
 
 import com.t9mini.browser.data.BottomBarMode
 import com.t9mini.browser.data.NightMode
+import com.t9mini.browser.ui.navigation.SoftkeySpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,6 +41,18 @@ class DeviceProfileTest {
     fun reportsDedicatedCenterSoftkeyCapabilityOnlyForThreeSoftkeyOems() {
         assertTrue(DeviceProfile.hasDedicatedCenterSoftkey(DeviceProfile.OemProfile.SONIM))
         assertFalse(DeviceProfile.hasDedicatedCenterSoftkey(DeviceProfile.OemProfile.GENERIC))
+    }
+
+    @Test
+    fun mapsSemanticSoftkeySpecToHardwareCenterSlotRole() {
+        val tabsSpec = SoftkeySpec(left = "Close", okHint = "Open", centerShortcut = "New Tab", right = "Back")
+        val settingsSpec = SoftkeySpec(okHint = "Toggle", right = "Done")
+
+        assertEquals("Open", resolveCenterLabel(tabsSpec, DeviceProfile.CenterSlotRole.DPAD_OK_HINT))
+        assertEquals("New Tab", resolveCenterLabel(tabsSpec, DeviceProfile.CenterSlotRole.DEDICATED_SHORTCUT))
+
+        assertEquals("Toggle", resolveCenterLabel(settingsSpec, DeviceProfile.CenterSlotRole.DPAD_OK_HINT))
+        assertEquals("", resolveCenterLabel(settingsSpec, DeviceProfile.CenterSlotRole.DEDICATED_SHORTCUT))
     }
 
     @Test

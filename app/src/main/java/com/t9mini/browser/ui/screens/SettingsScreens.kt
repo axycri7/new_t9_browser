@@ -21,9 +21,9 @@ class SettingsScreen(
 
     private var savedSelection: Int = initialSelection
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = "",
-        center = if (hasDedicatedCenterSoftkey) "" else "Toggle",
+        okHint = "Toggle",
         right = "Done"
     )
 
@@ -137,9 +137,9 @@ class SearchEngineScreen(
     private val host: BrowserHost
 ) : UiScreen {
 
-    override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec = SoftkeySpec(
+    override fun softkeys(): SoftkeySpec = SoftkeySpec(
         left = "",
-        center = if (hasDedicatedCenterSoftkey) "" else "Select",
+        okHint = "Select",
         right = "Back"
     )
 

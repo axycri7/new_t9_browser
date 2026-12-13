@@ -33,7 +33,6 @@ import com.t9mini.browser.data.NavMode
 import com.t9mini.browser.data.NightMode
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.data.ZoomMode
-import com.t9mini.browser.device.DeviceProfile
 import com.t9mini.browser.device.SoftkeyBarAdapter
 import com.t9mini.browser.device.SoftkeyBarAdapterFactory
 import com.t9mini.browser.input.KeyMapConfig
@@ -105,9 +104,6 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     override lateinit var findBar: FindInPageBarView
     private lateinit var softkeyBar: SoftkeyBarView
 
-    override val hasDedicatedCenterSoftkey: Boolean by lazy {
-        DeviceProfile.hasDedicatedCenterSoftkey()
-    }
     override var lastLibraryTab: LibraryTab = LibraryTab.BOOKMARKS
 
     private var lastBackPressMs: Long = 0L
@@ -272,10 +268,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
 
         softkeyBar = SoftkeyBarView(this).apply {
             onLeftClick = { dispatchLogicalKey(LogicalKey.LEFT_SOFTKEY, KeyEvent.ACTION_DOWN) }
-            onCenterClick = {
-                val centerKey = if (hasDedicatedCenterSoftkey) LogicalKey.CENTER_SOFTKEY else LogicalKey.CENTER
-                dispatchLogicalKey(centerKey, KeyEvent.ACTION_DOWN)
-            }
+            onCenterClick = { dispatchLogicalKey(softkeyAdapter.centerTapKey, KeyEvent.ACTION_DOWN) }
             onRightClick = { dispatchLogicalKey(LogicalKey.RIGHT_SOFTKEY, KeyEvent.ACTION_DOWN) }
         }
         rootLayout.addView(softkeyBar)
@@ -321,11 +314,11 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     }
 
     private fun setSoftkeys(spec: SoftkeySpec) {
-        softkeyAdapter.setLabels(softkeyBar, spec.left, spec.center, spec.right)
+        softkeyAdapter.render(softkeyBar, spec)
     }
 
-    private fun setCenterSoftkey(center: String) {
-        softkeyAdapter.setCenterLabel(softkeyBar, center)
+    private fun updateOkHint(okHint: String) {
+        softkeyAdapter.updateOkHint(softkeyBar, okHint)
     }
 
     private fun initControllers() {
@@ -346,8 +339,8 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         navController = WebNavigationController(
             pointerOverlay = pointerOverlay,
             onCenterLabelUpdate = { centerLabel ->
-                if (!hasDedicatedCenterSoftkey && screenStack.isEmpty() && activeTabIsWeb()) {
-                    setCenterSoftkey(centerLabel)
+                if (screenStack.isEmpty() && activeTabIsWeb()) {
+                    updateOkHint(centerLabel)
                 }
             },
             onContextMenuRequested = { target ->
@@ -708,7 +701,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         if (state == TwoStepConfirmGuard.State.ARMED) {
             destructiveArmed = true
             toast(hintToast)
-            val currentSpec = screenStack.current()?.softkeys(hasDedicatedCenterSoftkey) ?: SoftkeySpec()
+            val currentSpec = screenStack.current()?.softkeys() ?: SoftkeySpec()
             setSoftkeys(currentSpec.copy(left = "Confirm?"))
             uiHandler.postDelayed(resetDestructiveSoftkeyRunnable, 2500L)
             return false
@@ -787,7 +780,6 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             night = isNightActive(),
             slot = slot,
             existing = existing,
-            hasDedicatedCenterSoftkey = hasDedicatedCenterSoftkey,
             onSave = { title, rawUrl ->
                 val normalized = UrlNormalizer.normalize(rawUrl, prefs.searchEngine)
                 db.upsertSpeedDial(slot, title, normalized)
@@ -995,28 +987,26 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     override fun refreshSoftkeys() {
         val top = screenStack.current()
         if (top != null) {
-            setSoftkeys(top.softkeys(hasDedicatedCenterSoftkey))
+            setSoftkeys(top.softkeys())
             return
         }
         val tab = activeTab()
         val spec = when {
             tab == null || tab.isSpeedDial -> SoftkeySpec(
                 left = "Menu",
-                center = if (hasDedicatedCenterSoftkey) "URL" else "Open",
+                okHint = "Open",
+                centerShortcut = "URL",
                 right = "Exit"
             )
             tab.webView.isEditingText -> SoftkeySpec(
                 left = "Menu",
-                center = if (hasDedicatedCenterSoftkey) "" else "Type",
+                okHint = "Type",
                 right = "Done"
             )
             else -> SoftkeySpec(
                 left = "Menu",
-                center = if (hasDedicatedCenterSoftkey) {
-                    if (tab.isLoading) "Stop" else "Reload"
-                } else {
-                    if (prefs.navMode == NavMode.POINTER) "Click" else "Select"
-                },
+                okHint = if (prefs.navMode == NavMode.POINTER) "Click" else "Select",
+                centerShortcut = if (tab.isLoading) "Stop" else "Reload",
                 right = "Back"
             )
         }

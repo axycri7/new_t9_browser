@@ -42,16 +42,15 @@ object NativeDialogs {
     }
 
     /**
-     * Native two-field Speed Dial editor (Title + URL). Leaving URL blank and tapping Save
-     * clears the slot on all phones; on 3-softkey hardware (e.g. Sonim), a Neutral "Clear"
-     * button is also exposed on the dedicated center softkey for one-press clearing.
+     * Native two-field Speed Dial editor (Title + URL). When editing an existing slot, adds the
+     * standard Android AlertDialog Neutral "Clear" button (automatically bound to the center
+     * softkey on 3-softkey OEM bars like Sonim and to the standard button row on other devices).
      */
     fun showEditSpeedDial(
         activity: Activity,
         night: Boolean,
         slot: Int,
         existing: SpeedDialItem?,
-        hasDedicatedCenterSoftkey: Boolean = false,
         onSave: (title: String, url: String) -> Unit,
         onClear: () -> Unit
     ) {
@@ -69,7 +68,7 @@ object NativeDialogs {
         }
 
         val urlLabel = TextView(dialogCtx).apply {
-            text = if (hasDedicatedCenterSoftkey) "URL" else "URL (empty to clear)"
+            text = if (existing != null) "URL" else "URL (empty to clear)"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
         }
         val urlInput = EditText(dialogCtx).apply {
@@ -115,7 +114,7 @@ object NativeDialogs {
             }
             .setNegativeButton("Cancel", null)
 
-        if (hasDedicatedCenterSoftkey && existing != null) {
+        if (existing != null) {
             builder.setNeutralButton("Clear") { _, _ -> onClear() }
         }
 

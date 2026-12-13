@@ -7,9 +7,12 @@ import android.view.Window
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.t9mini.browser.device.DeviceProfile.CenterSlotRole
 import com.t9mini.browser.device.SoftkeyBarAdapter
 import com.t9mini.browser.device.applyTrueFullscreenWindow
+import com.t9mini.browser.device.resolveCenterLabel
 import com.t9mini.browser.ui.SoftkeyBarView
+import com.t9mini.browser.ui.navigation.SoftkeySpec
 
 /**
  * [OEM-SPECIFIC: Sonim XP3 / XP3plus / XP3 Plus 5G]
@@ -20,6 +23,8 @@ import com.t9mini.browser.ui.SoftkeyBarView
  * In fullscreen mode, hides both status bar and Sonim's `NavigationBar0` cleanly.
  */
 class SonimSoftkeyAdapter(private val context: Context) : SoftkeyBarAdapter {
+
+    override val centerSlotRole: CenterSlotRole = CenterSlotRole.DEDICATED_SHORTCUT
 
     private var lastLeft: String = ""
     private var lastCenter: String = ""
@@ -48,23 +53,20 @@ class SonimSoftkeyAdapter(private val context: Context) : SoftkeyBarAdapter {
     override fun computeBottomInset(navBarBottom: Int, imeBottom: Int, fullscreen: Boolean): Int =
         if (fullscreen) imeBottom else maxOf(navBarBottom, imeBottom)
 
-    override fun setLabels(inAppSoftkeyBar: SoftkeyBarView, left: String, center: String, right: String) {
-        inAppSoftkeyBar.setLabels(left, center, right)
-        lastLeft = left
+    override fun render(inAppSoftkeyBar: SoftkeyBarView, spec: SoftkeySpec) {
+        val center = resolveCenterLabel(spec, centerSlotRole)
+        inAppSoftkeyBar.setLabels(spec.left, center, spec.right)
+        lastLeft = spec.left
         lastCenter = center
-        lastRight = right
+        lastRight = spec.right
         if (!isFullscreen) {
-            dispatch(left, center, right)
+            dispatch(spec.left, center, spec.right)
         }
     }
 
-    override fun setCenterLabel(inAppSoftkeyBar: SoftkeyBarView, center: String) {
-        inAppSoftkeyBar.setCenterLabel(center)
-        if (lastCenter == center) return
-        lastCenter = center
-        if (!isFullscreen) {
-            dispatch(lastLeft, lastCenter, lastRight)
-        }
+    override fun updateOkHint(inAppSoftkeyBar: SoftkeyBarView, okHint: String) {
+        // Sonim's center slot belongs strictly to dedicated KEYCODE_MULTIFUNC_CENTER shortcuts,
+        // never D-Pad OK hover hints.
     }
 
     override fun onResume(rootView: View) {

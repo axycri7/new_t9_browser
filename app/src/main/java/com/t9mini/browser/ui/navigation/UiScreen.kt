@@ -3,26 +3,33 @@ package com.t9mini.browser.ui.navigation
 import com.t9mini.browser.input.KeyMapConfig.LogicalKey
 
 /**
- * Declarative softkey labels for a screen or browser state.
+ * Hardware-agnostic semantic softkey actions declared by a screen or browser state.
+ *
+ * Screens never branch on 2-key / 3-key / 4-key device hardware — instead, each
+ * [com.t9mini.browser.device.SoftkeyBarAdapter] maps these semantic fields onto the
+ * device's physical slots (e.g. generic 2-key bars render [okHint] in the center, while
+ * 3-softkey bars like Sonim render [centerShortcut] in the center).
  */
 data class SoftkeySpec(
     val left: String = "",
-    val center: String = "",
-    val right: String = ""
+    val okHint: String = "",
+    val centerShortcut: String = "",
+    val right: String = "",
+    val extraShortcuts: List<String> = emptyList()
 )
 
 /**
  * Contract for any modal/overlay screen managed by [UiScreenStack].
  *
  * Each screen owns its own local UI state (such as selection index or context target),
- * declares its softkey labels, and handles logical keys while on top of the stack.
+ * declares its semantic softkey actions, and handles logical keys while on top of the stack.
  */
 interface UiScreen {
     /** Whether this screen requests blocking focus on the base browser layer (WebView/SpeedDial). */
     val blocksBaseFocus: Boolean get() = true
 
-    /** Declares the softkey labels to render while this screen is on top. */
-    fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec
+    /** Declares the semantic softkey actions to render while this screen is on top. */
+    fun softkeys(): SoftkeySpec
 
     /** Called when this screen becomes the active top of [UiScreenStack]. */
     fun onEnter(night: Boolean)

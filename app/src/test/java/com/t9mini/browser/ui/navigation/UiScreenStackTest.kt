@@ -13,7 +13,7 @@ class UiScreenStackTest {
     private class FakeScreen(val name: String) : UiScreen {
         val events = mutableListOf<String>()
 
-        override fun softkeys(hasDedicatedCenterSoftkey: Boolean): SoftkeySpec =
+        override fun softkeys(): SoftkeySpec =
             SoftkeySpec(left = name, right = "Back")
 
         override fun onEnter(night: Boolean) {
