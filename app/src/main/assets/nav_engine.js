@@ -143,21 +143,34 @@
     return largest;
   }
 
+  function isFixedPositioned(el) {
+    var cur = el;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      var st = window.getComputedStyle ? window.getComputedStyle(cur) : null;
+      if (st && st.position === 'fixed') return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+
   function serializeTarget(el, overrideCx, overrideCy, refCssX, refCssY) {
     if (!el) return JSON.stringify({ found: false, kind: 'none' });
+    var fixed = isFixedPositioned(el);
     var ox = vvOffX();
     var oy = vvOffY();
+    var sx = fixed ? -ox : (window.scrollX || (document.documentElement ? document.documentElement.scrollLeft : 0) || 0);
+    var sy = fixed ? -oy : (window.scrollY || (document.documentElement ? document.documentElement.scrollTop : 0) || 0);
     var segs = getElementRects(el);
     var b = el.getBoundingClientRect();
-    var left = b.left - ox;
-    var top = b.top - oy;
-    var right = b.right - ox;
-    var bottom = b.bottom - oy;
+    var left = b.left + sx;
+    var top = b.top + sy;
+    var right = b.right + sx;
+    var bottom = b.bottom + sy;
 
     var rectsOut = [];
     for (var i = 0; i < segs.length; i++) {
       var s = segs[i];
-      rectsOut.push([s.left - ox, s.top - oy, s.right - ox, s.bottom - oy]);
+      rectsOut.push([s.left + sx, s.top + sy, s.right + sx, s.bottom + sy]);
     }
     if (rectsOut.length === 0) {
       rectsOut.push([left, top, right, bottom]);
@@ -165,18 +178,20 @@
 
     var cx, cy;
     if (typeof overrideCx === 'number' && typeof overrideCy === 'number') {
-      cx = overrideCx;
-      cy = overrideCy;
+      cx = fixed ? overrideCx : (overrideCx + ox + sx);
+      cy = fixed ? overrideCy : (overrideCy + oy + sy);
     } else {
       var refLX = (typeof refCssX === 'number') ? (refCssX + ox) : undefined;
       var refLY = (typeof refCssY === 'number') ? (refCssY + oy) : undefined;
       var chosen = pickBestRect(segs, refLX, refLY) || b;
-      cx = ((chosen.left + chosen.right) / 2) - ox;
-      cy = ((chosen.top + chosen.bottom) / 2) - oy;
+      cx = ((chosen.left + chosen.right) / 2) + sx;
+      cy = ((chosen.top + chosen.bottom) / 2) + sy;
     }
 
     return JSON.stringify({
       found: true,
+      fixed: fixed,
+      docCoords: !fixed,
       kind: elementKind(el),
       href: resolveHref(el),
       text: resolveLabel(el),
@@ -229,32 +244,29 @@
   function setFocused(el) {
     focusedEl = el;
     if (focusedEl) {
-      if (focusedEl.scrollIntoView) {
-        try {
-          focusedEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        } catch (e) {
-          focusedEl.scrollIntoView(false);
-        }
-      }
       return serializeTarget(focusedEl);
     }
     return JSON.stringify({ found: false, kind: 'none' });
   }
 
   function pickFirstInViewport(els, fromBottom) {
-    var vh = window.innerHeight || 400;
-    var vw = window.innerWidth || 225;
+    var ox = vvOffX();
+    var oy = vvOffY();
+    var vw = vvWidth();
+    var vh = vvHeight();
     if (fromBottom) {
       for (var k = els.length - 1; k >= 0; k--) {
         var rb = els[k].getBoundingClientRect();
-        if (rb.bottom > 4 && rb.top < vh - 4 && rb.right > 2 && rb.left < vw - 2 && isNotOccluded(els[k], rb)) {
+        var l = rb.left - ox, t = rb.top - oy, r = rb.right - ox, b = rb.bottom - oy;
+        if (b > 4 && t < vh - 4 && r > 2 && l < vw - 2 && isNotOccluded(els[k], rb)) {
           return els[k];
         }
       }
     } else {
       for (var i = 0; i < els.length; i++) {
         var rt = els[i].getBoundingClientRect();
-        if (rt.bottom > 4 && rt.top < vh - 4 && rt.right > 2 && rt.left < vw - 2 && isNotOccluded(els[i], rt)) {
+        var l2 = rt.left - ox, t2 = rt.top - oy, r2 = rt.right - ox, b2 = rt.bottom - oy;
+        if (b2 > 4 && t2 < vh - 4 && r2 > 2 && l2 < vw - 2 && isNotOccluded(els[i], rt)) {
           return els[i];
         }
       }
@@ -262,20 +274,38 @@
     return null;
   }
 
+  function pickInView(fromBottom) {
+    var els = getInteractiveElements();
+    var picked = pickFirstInViewport(els, !!fromBottom);
+    if (picked) return setFocused(picked);
+    focusedEl = null;
+    return JSON.stringify({ found: false, kind: 'none' });
+  }
+
   function moveFocus(dir) {
     var els = getInteractiveElements();
-    var vh = window.innerHeight || 400;
-    var vw = window.innerWidth || 225;
+    var ox = vvOffX();
+    var oy = vvOffY();
+    var vh = vvHeight();
+    var vw = vvWidth();
 
     if (!focusedEl || !document.contains(focusedEl) || !isVisible(focusedEl)) {
       var first = pickFirstInViewport(els, dir === 'up');
       if (first) return setFocused(first);
-      window.scrollBy(0, dir === 'up' ? -Math.round(vh * 0.45) : Math.round(vh * 0.45));
-      var afterFirst = pickFirstInViewport(getInteractiveElements(), dir === 'up');
-      return afterFirst ? setFocused(afterFirst) : JSON.stringify({ found: false, kind: 'none' });
+      return JSON.stringify({ found: false, kind: 'none' });
     }
 
     var curRect = focusedEl.getBoundingClientRect();
+    // If current focused element was scrolled completely off-screen, pick one inside viewport first
+    var curVisTop = curRect.top - oy;
+    var curVisBot = curRect.bottom - oy;
+    if (curVisBot < 0 || curVisTop > vh) {
+      var rePicked = pickFirstInViewport(els, dir === 'up');
+      if (rePicked) return setFocused(rePicked);
+      focusedEl = null;
+      return JSON.stringify({ found: false, kind: 'none' });
+    }
+
     var cx = (curRect.left + curRect.right) / 2;
     var cy = (curRect.top + curRect.bottom) / 2;
 
@@ -286,7 +316,16 @@
       var cand = els[j];
       if (cand === focusedEl) continue;
       var r = cand.getBoundingClientRect();
-      if (r.bottom < -vh * 0.4 || r.top > vh * 1.4) continue;
+      var rVisTop = r.top - oy;
+      var rVisBot = r.bottom - oy;
+      var rVisLeft = r.left - ox;
+      var rVisRight = r.right - ox;
+
+      if (dir === 'left' || dir === 'right') {
+        if (rVisBot < 0 || rVisTop > vh) continue;
+      } else {
+        if (rVisBot < -vh * 0.35 || rVisTop > vh * 1.35) continue;
+      }
 
       var tx = (r.left + r.right) / 2;
       var ty = (r.top + r.bottom) / 2;
@@ -297,7 +336,6 @@
       var ortho = 0;
       if (dir === 'down') {
         if (dy <= 2 || r.bottom <= curRect.bottom + 1) continue;
-        // Edge-to-edge gap + overlap-aware orthogonal distance so wide links directly below are never skipped
         primary = Math.max(0, r.top - curRect.bottom);
         if (primary === 0) primary = dy * 0.5;
         if (r.right < curRect.left) ortho = curRect.left - r.right;
@@ -311,22 +349,25 @@
         else if (r.left > curRect.right) ortho = r.left - curRect.right;
         else ortho = 0;
       } else if (dir === 'right') {
-        if (dx <= 2 || r.right <= curRect.right + 1) continue;
+        // Only jump right to elements on roughly the same row; otherwise let native viewport pan right!
+        if (dx <= 2 || r.right <= curRect.right + 1 || rVisLeft > vw * 1.25) continue;
+        if (r.bottom < curRect.top) ortho = curRect.top - r.bottom;
+        else if (r.top > curRect.bottom) ortho = r.top - curRect.bottom;
+        else ortho = 0;
+        if (ortho > 18) continue;
         primary = Math.max(0, r.left - curRect.right);
         if (primary === 0) primary = dx * 0.5;
+      } else if (dir === 'left') {
+        // Only jump left to elements on roughly the same row; otherwise let native viewport pan left!
+        if (dx >= -2 || r.left >= curRect.left - 1 || rVisRight < -vw * 0.25) continue;
         if (r.bottom < curRect.top) ortho = curRect.top - r.bottom;
         else if (r.top > curRect.bottom) ortho = r.top - curRect.bottom;
         else ortho = 0;
-      } else if (dir === 'left') {
-        if (dx >= -2 || r.left >= curRect.left - 1) continue;
+        if (ortho > 18) continue;
         primary = Math.max(0, curRect.left - r.right);
         if (primary === 0) primary = (-dx) * 0.5;
-        if (r.bottom < curRect.top) ortho = curRect.top - r.bottom;
-        else if (r.top > curRect.bottom) ortho = r.top - curRect.bottom;
-        else ortho = 0;
       }
 
-      // Tie-break overlapping items gently by center alignment without penalizing wide links
       var tieBreak = (dir === 'up' || dir === 'down') ? Math.abs(dx) * 0.08 : Math.abs(dy) * 0.08;
       var score = primary + ortho * 2.5 + tieBreak;
       if (score < bestScore && isNotOccluded(cand, r)) {
@@ -339,20 +380,8 @@
       return setFocused(bestEl);
     }
 
-    // Scroll and auto-focus newly visible candidate if available
-    var stepY = Math.round(vh * 0.48);
-    var stepX = Math.round(vw * 0.35);
-    if (dir === 'down') window.scrollBy(0, stepY);
-    else if (dir === 'up') window.scrollBy(0, -stepY);
-    else if (dir === 'right') window.scrollBy(stepX, 0);
-    else if (dir === 'left') window.scrollBy(-stepX, 0);
-
-    var curAfter = focusedEl.getBoundingClientRect();
-    if (curAfter.bottom < 0 || curAfter.top > vh) {
-      var nextInView = pickFirstInViewport(getInteractiveElements(), dir === 'up');
-      if (nextInView) return setFocused(nextInView);
-    }
-    return serializeTarget(focusedEl);
+    // No suitable focus target in this direction — Kotlin will scroll the WebView viewport natively!
+    return JSON.stringify({ found: false, kind: 'none' });
   }
 
   function getFocusedTarget() {
@@ -410,7 +439,7 @@
     var st = document.createElement('style');
     st.id = '__t9_single_col_style';
     st.textContent =
-      'html, body { width: 100% !important; max-width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; overflow-x: hidden !important; } ' +
+      'html, body { max-width: 100% !important; margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; } ' +
       '* { min-width: 0 !important; box-sizing: border-box !important; } ' +
       'body, div, section, article, main, header, footer, nav, p, li, h1, h2, h3, h4, h5, h6, blockquote, center { ' +
       '  max-width: 100% !important; overflow-wrap: break-word !important; word-wrap: break-word !important; ' +
@@ -426,6 +455,7 @@
   window.__t9Nav = {
     hitTestPoint: hitTestPoint,
     moveFocus: moveFocus,
+    pickInView: pickInView,
     getFocusedTarget: getFocusedTarget,
     clearFocusRing: clearFocusRing,
     setNightMode: setNightMode,

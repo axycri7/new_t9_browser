@@ -130,19 +130,19 @@ class WebNavigationController(
             val stepX = (wv.width * 0.55f).toInt().coerceAtLeast(80)
             when (key) {
                 LogicalKey.DIGIT_2 -> {
-                    wv.scrollTo(wv.scrollX, (wv.scrollY - stepY).coerceAtLeast(0))
+                    wv.scrollViewportBy(0, -stepY)
                     return true
                 }
                 LogicalKey.DIGIT_8 -> {
-                    wv.scrollTo(wv.scrollX, wv.scrollY + stepY)
+                    wv.scrollViewportBy(0, stepY)
                     return true
                 }
                 LogicalKey.DIGIT_4 -> {
-                    wv.scrollTo((wv.scrollX - stepX).coerceAtLeast(0), wv.scrollY)
+                    wv.scrollViewportBy(-stepX, 0)
                     return true
                 }
                 LogicalKey.DIGIT_6 -> {
-                    wv.scrollTo(wv.scrollX + stepX, wv.scrollY)
+                    wv.scrollViewportBy(stepX, 0)
                     return true
                 }
                 else -> Unit
@@ -249,17 +249,42 @@ class WebNavigationController(
             LogicalKey.RIGHT -> "right"
             else -> return false
         }
-        val prevTarget = focusedTarget
         val prevScrollY = wv.scrollY
         wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.moveFocus('$dir') : '{\"found\":false}'") { raw ->
             if (navMode != NavMode.FOCUS || wv !== webView) return@evaluateJavascript
             val target = WebTargetInfo.parseFromJs(raw)
-            val stuckAtTop = dir == "up" && prevScrollY <= 4 && wv.scrollY <= 4 &&
-                (target == null || (prevTarget != null && target.cxCss == prevTarget.cxCss && target.cyCss == prevTarget.cyCss))
-            focusedTarget = target
-            pointerOverlay.setFocusHighlight(target)
-            onCenterLabelUpdate(labelForKind(target?.kind))
-            if (stuckAtTop) {
+            if (target != null) {
+                focusedTarget = target
+                wv.scrollViewportToReveal(target)
+                pointerOverlay.setFocusHighlight(target)
+                onCenterLabelUpdate(labelForKind(target.kind))
+                return@evaluateJavascript
+            }
+
+            // No focus target in this direction: ALWAYS pan the viewport natively so the user
+            // can read clipped/wide content or long text even with zero links nearby.
+            val stepY = (wv.height * 0.45f).toInt().coerceAtLeast(80)
+            val stepX = (wv.width * 0.40f).toInt().coerceAtLeast(64)
+            val moved = when (dir) {
+                "down" -> wv.scrollViewportBy(0, stepY)
+                "up" -> wv.scrollViewportBy(0, -stepY)
+                "right" -> wv.scrollViewportBy(stepX, 0)
+                "left" -> wv.scrollViewportBy(-stepX, 0)
+                else -> false
+            }
+            if (moved) {
+                pointerOverlay.onWebViewScrolled()
+                if (!pointerOverlay.isFocusTargetVisibleInViewport()) {
+                    val fromBottom = dir == "up"
+                    wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.pickInView($fromBottom) : '{\"found\":false}'") { pickedRaw ->
+                        if (navMode != NavMode.FOCUS || wv !== webView) return@evaluateJavascript
+                        val next = WebTargetInfo.parseFromJs(pickedRaw)
+                        focusedTarget = next
+                        pointerOverlay.setFocusHighlight(next)
+                        onCenterLabelUpdate(labelForKind(next?.kind))
+                    }
+                }
+            } else if (dir == "up" && prevScrollY <= 4 && wv.scrollY <= 4) {
                 onTopBoundaryUp()
             }
         }

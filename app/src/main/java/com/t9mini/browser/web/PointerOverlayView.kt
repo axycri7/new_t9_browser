@@ -45,8 +45,6 @@ class PointerOverlayView @JvmOverloads constructor(
 
     private var targetWebView: T9WebView? = null
     private var focusTarget: WebTargetInfo? = null
-    private var focusCaptureScrollX: Int = 0
-    private var focusCaptureScrollY: Int = 0
     var onTopBoundaryUp: (() -> Unit)? = null
 
     private val cursorFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -112,9 +110,6 @@ class PointerOverlayView @JvmOverloads constructor(
 
     fun setFocusHighlight(target: WebTargetInfo?) {
         focusTarget = target
-        val wv = targetWebView
-        focusCaptureScrollX = wv?.scrollX ?: 0
-        focusCaptureScrollY = wv?.scrollY ?: 0
         invalidate()
     }
 
@@ -125,17 +120,30 @@ class PointerOverlayView @JvmOverloads constructor(
     }
 
     /**
-     * Returns the current view-space tap point of the highlighted Focus target (accounting for
-     * any scrolling since capture), or null if no target is focused or it has scrolled off-screen.
+     * Returns the exact live view-space tap point of the highlighted Focus target (using invariant
+     * document coordinates minus live WebView scroll), or null if it has scrolled off-screen.
      */
     fun getFocusTapPoint(): Pair<Float, Float>? {
         val target = focusTarget ?: return null
         val wv = targetWebView ?: return null
         val scale = wv.currentWebScale.coerceAtLeast(0.5f)
-        val x = target.cxCss * scale + (focusCaptureScrollX - wv.scrollX)
-        val y = target.cyCss * scale + (focusCaptureScrollY - wv.scrollY)
+        val x = target.cxCss * scale - if (target.isDocCoords && !target.isFixed) wv.scrollX else 0
+        val y = target.cyCss * scale - if (target.isDocCoords && !target.isFixed) wv.scrollY else 0
         if (x < 0f || x > width || y < 0f || y > height) return null
         return x to y
+    }
+
+    fun isFocusTargetVisibleInViewport(): Boolean {
+        val target = focusTarget ?: return false
+        val wv = targetWebView ?: return false
+        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+        val offsetX = if (target.isDocCoords && !target.isFixed) wv.scrollX.toFloat() else 0f
+        val offsetY = if (target.isDocCoords && !target.isFixed) wv.scrollY.toFloat() else 0f
+        val left = target.leftCss * scale - offsetX
+        val top = target.topCss * scale - offsetY
+        val right = target.rightCss * scale - offsetX
+        val bottom = target.bottomCss * scale - offsetY
+        return bottom > 0f && top < height && right > 0f && left < width
     }
 
     fun onDirectionDown(dx: Int, dy: Int, isRepeat: Boolean) {
@@ -228,11 +236,7 @@ class PointerOverlayView @JvmOverloads constructor(
         pointerY = ny.coerceIn(dp(2f), h - dp(2f))
 
         if (scrollX != 0 || scrollY != 0) {
-            targetWebView?.let { wv ->
-                val targetY = (wv.scrollY + scrollY).coerceAtLeast(0)
-                val targetX = (wv.scrollX + scrollX).coerceAtLeast(0)
-                wv.scrollTo(targetX, targetY)
-            }
+            targetWebView?.scrollViewportBy(scrollX, scrollY)
         }
         invalidate()
     }
@@ -280,18 +284,18 @@ class PointerOverlayView @JvmOverloads constructor(
         val target = focusTarget ?: return
         val wv = targetWebView ?: return
         val scale = wv.currentWebScale.coerceAtLeast(0.5f)
-        val dx = (focusCaptureScrollX - wv.scrollX).toFloat()
-        val dy = (focusCaptureScrollY - wv.scrollY).toFloat()
+        val offsetX = if (target.isDocCoords && !target.isFixed) wv.scrollX.toFloat() else 0f
+        val offsetY = if (target.isDocCoords && !target.isFixed) wv.scrollY.toFloat() else 0f
         val pad = dp(2f)
         val radius = dp(2.5f)
 
         val segments = target.rectsCss
         if (segments.isNotEmpty()) {
             for (seg in segments) {
-                val left = seg.left * scale + dx - pad
-                val top = seg.top * scale + dy - pad
-                val right = seg.right * scale + dx + pad
-                val bottom = seg.bottom * scale + dy + pad
+                val left = seg.left * scale - offsetX - pad
+                val top = seg.top * scale - offsetY - pad
+                val right = seg.right * scale - offsetX + pad
+                val bottom = seg.bottom * scale - offsetY + pad
                 if (bottom < 0f || top > height || right < 0f || left > width) continue
                 drawRect.set(left, top, right, bottom)
                 canvas.drawRoundRect(drawRect, radius, radius, focusFillPaint)
@@ -299,10 +303,10 @@ class PointerOverlayView @JvmOverloads constructor(
                 canvas.drawRoundRect(drawRect, radius, radius, focusStrokePaint)
             }
         } else {
-            val left = target.leftCss * scale + dx - pad
-            val top = target.topCss * scale + dy - pad
-            val right = target.rightCss * scale + dx + pad
-            val bottom = target.bottomCss * scale + dy + pad
+            val left = target.leftCss * scale - offsetX - pad
+            val top = target.topCss * scale - offsetY - pad
+            val right = target.rightCss * scale - offsetX + pad
+            val bottom = target.bottomCss * scale - offsetY + pad
             if (bottom < 0f || top > height || right < 0f || left > width) return
             drawRect.set(left, top, right, bottom)
             canvas.drawRoundRect(drawRect, radius, radius, focusFillPaint)

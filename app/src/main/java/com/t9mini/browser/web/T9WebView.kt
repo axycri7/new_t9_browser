@@ -77,7 +77,7 @@ class T9WebView @JvmOverloads constructor(
         isFocusable = true
         isFocusableInTouchMode = true
         isVerticalScrollBarEnabled = true
-        isHorizontalScrollBarEnabled = false
+        isHorizontalScrollBarEnabled = true
         scrollBarStyle = SCROLLBARS_INSIDE_OVERLAY
 
         settings.apply {
@@ -271,11 +271,7 @@ class T9WebView @JvmOverloads constructor(
         settings.userAgentString = uaMode.uaString ?: defaultUserAgent
         settings.useWideViewPort = !singleColumn
         settings.loadWithOverviewMode = !singleColumn
-        settings.layoutAlgorithm = if (singleColumn) {
-            WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
-        } else {
-            WebSettings.LayoutAlgorithm.NORMAL
-        }
+        settings.layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
         settings.loadsImagesAutomatically = !blockImages
         settings.blockNetworkImage = blockImages
         applyNightMode(nightMode)
@@ -381,6 +377,53 @@ class T9WebView @JvmOverloads constructor(
 
     fun clearFocusRing() {
         evaluateJavascript("if (window.__t9Nav) window.__t9Nav.clearFocusRing();", null)
+    }
+
+    /**
+     * Scrolls the WebView viewport natively in physical pixels (works reliably in all 4 directions
+     * even under Whole-Page zoom or pages with zero links). Returns true if the viewport actually moved.
+     */
+    fun scrollViewportBy(dxPx: Int, dyPx: Int): Boolean {
+        val oldX = scrollX
+        val oldY = scrollY
+        val maxX = (computeHorizontalScrollRange() - computeHorizontalScrollExtent()).coerceAtLeast(0)
+        val maxY = (computeVerticalScrollRange() - computeVerticalScrollExtent()).coerceAtLeast(0)
+        val targetX = (oldX + dxPx).coerceIn(0, maxX)
+        val targetY = (oldY + dyPx).coerceIn(0, maxY)
+        if (targetX == oldX && targetY == oldY) return false
+        scrollTo(targetX, targetY)
+        return scrollX != oldX || scrollY != oldY
+    }
+
+    /**
+     * Natively scrolls the WebView just enough to keep a focused document-space target comfortably
+     * visible inside the viewport without relying on asynchronous JS `scrollIntoView()`.
+     */
+    fun scrollViewportToReveal(target: WebTargetInfo) {
+        if (target.isFixed || !target.isDocCoords || width <= 0 || height <= 0) return
+        val scale = currentWebScale.coerceAtLeast(0.5f)
+        val marginPx = (24f * resources.displayMetrics.density).toInt()
+
+        val elLeft = (target.leftCss * scale).toInt()
+        val elTop = (target.topCss * scale).toInt()
+        val elRight = (target.rightCss * scale).toInt()
+        val elBottom = (target.bottomCss * scale).toInt()
+
+        var dx = 0
+        var dy = 0
+        if (elTop < scrollY + marginPx) {
+            dy = elTop - marginPx - scrollY
+        } else if (elBottom > scrollY + height - marginPx) {
+            dy = elBottom + marginPx - (scrollY + height)
+        }
+        if (elLeft < scrollX + marginPx) {
+            dx = elLeft - marginPx - scrollX
+        } else if (elRight > scrollX + width - marginPx && (elRight - elLeft) < width) {
+            dx = elRight + marginPx - (scrollX + width)
+        }
+        if (dx != 0 || dy != 0) {
+            scrollViewportBy(dx, dy)
+        }
     }
 
     override fun goBack() {

@@ -24,7 +24,9 @@ data class WebTargetInfo(
     val bottomCss: Float,
     val cxCss: Float,
     val cyCss: Float,
-    val rectsCss: List<CssRect> = listOf(CssRect(leftCss, topCss, rightCss, bottomCss))
+    val rectsCss: List<CssRect> = listOf(CssRect(leftCss, topCss, rightCss, bottomCss)),
+    val isFixed: Boolean = false,
+    val isDocCoords: Boolean = false
 ) {
     val hasLink: Boolean get() = href.startsWith("http://") || href.startsWith("https://")
     val hasImage: Boolean get() =
@@ -77,7 +79,9 @@ data class WebTargetInfo(
                     bottomCss = bottom,
                     cxCss = obj.optDouble("cx", 0.0).toFloat(),
                     cyCss = obj.optDouble("cy", 0.0).toFloat(),
-                    rectsCss = parsedRects
+                    rectsCss = parsedRects,
+                    isFixed = obj.optBoolean("fixed", false),
+                    isDocCoords = obj.optBoolean("docCoords", false)
                 )
             } catch (_: Exception) {
                 null
