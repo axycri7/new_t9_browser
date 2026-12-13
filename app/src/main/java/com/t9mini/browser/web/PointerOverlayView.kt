@@ -124,6 +124,20 @@ class PointerOverlayView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Returns the current view-space tap point of the highlighted Focus target (accounting for
+     * any scrolling since capture), or null if no target is focused or it has scrolled off-screen.
+     */
+    fun getFocusTapPoint(): Pair<Float, Float>? {
+        val target = focusTarget ?: return null
+        val wv = targetWebView ?: return null
+        val scale = wv.currentWebScale.coerceAtLeast(0.5f)
+        val x = target.cxCss * scale + (focusCaptureScrollX - wv.scrollX)
+        val y = target.cyCss * scale + (focusCaptureScrollY - wv.scrollY)
+        if (x < 0f || x > width || y < 0f || y > height) return null
+        return x to y
+    }
+
     fun onDirectionDown(dx: Int, dy: Int, isRepeat: Boolean) {
         ensureInitialized()
         if (isRepeat) {

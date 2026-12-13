@@ -180,9 +180,7 @@ class WebNavigationController(
                     pointerOverlay.stopAllMotion()
                     pointerOverlay.clickCurrentPosition()
                 } else {
-                    wv.evaluateJavascript("window.__t9Nav ? window.__t9Nav.activateFocused() : '{\"found\":false}'") { raw ->
-                        handleFocusActivationResult(wv, raw)
-                    }
+                    activateFocusedNatively(wv)
                 }
             }
             return true
@@ -268,17 +266,19 @@ class WebNavigationController(
         return true
     }
 
-    private fun handleFocusActivationResult(wv: T9WebView, raw: String?) {
-        val target = WebTargetInfo.parseFromJs(raw) ?: return
-        focusedTarget = target
-        pointerOverlay.setFocusHighlight(target)
-        onCenterLabelUpdate(labelForKind(target.kind))
-        if (target.kind == "input") {
-            val scale = wv.currentWebScale.coerceAtLeast(0.5f)
-            val x = (target.cxCss * scale).coerceIn(1f, wv.width.toFloat().coerceAtLeast(1f))
-            val y = (target.cyCss * scale).coerceIn(1f, wv.height.toFloat().coerceAtLeast(1f))
-            wv.dispatchSyntheticTap(x, y, expectTextInput = true)
-        }
+    /**
+     * Activates the currently focused element using a real native SOURCE_TOUCHSCREEN tap at its
+     * live view coordinates — eliminating JS `el.click()` roundtrips and ensuring full trust for
+     * modern frameworks, `<input type="file">`, and text inputs.
+     */
+    private fun activateFocusedNatively(wv: T9WebView) {
+        val target = focusedTarget ?: return
+        val point = pointerOverlay.getFocusTapPoint() ?: return
+        wv.dispatchSyntheticTap(
+            viewX = point.first,
+            viewY = point.second,
+            expectTextInput = (target.kind == "input")
+        )
     }
 
     private fun labelForKind(kind: String?): String = when (kind) {

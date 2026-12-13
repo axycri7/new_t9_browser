@@ -8,11 +8,13 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.SystemClock
+import android.text.InputType
 import android.util.AttributeSet
 import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -25,7 +27,8 @@ import com.t9mini.browser.data.ZoomMode
 
 /**
  * Lightweight system WebView configured for API 22..36 non-touch T9 phones.
- * Injects nav_engine.js on page load for magnetic pointer snap, focus jump, and night mode.
+ * Uses native Android WebView APIs for zoom, dark mode, text-input detection, and synthetic taps,
+ * keeping nav_engine.js strictly a thin read-only geometry helper (zero JavascriptInterface).
  */
 @SuppressLint("SetJavaScriptEnabled")
 class T9WebView @JvmOverloads constructor(
@@ -89,8 +92,6 @@ class T9WebView @JvmOverloads constructor(
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
         }
-
-        addJavascriptInterface(NavJsBridge(), "T9Bridge")
 
         setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
             listener?.onFindMatches(activeMatchOrdinal, numberOfMatches)
@@ -269,6 +270,12 @@ class T9WebView @JvmOverloads constructor(
         }
         settings.userAgentString = uaMode.uaString ?: defaultUserAgent
         settings.useWideViewPort = !singleColumn
+        settings.loadWithOverviewMode = !singleColumn
+        settings.layoutAlgorithm = if (singleColumn) {
+            WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+        } else {
+            WebSettings.LayoutAlgorithm.NORMAL
+        }
         settings.loadsImagesAutomatically = !blockImages
         settings.blockNetworkImage = blockImages
         applyNightMode(nightMode)
@@ -429,26 +436,30 @@ class T9WebView @JvmOverloads constructor(
         }, 30L)
     }
 
+    /**
+     * Native Android IME hook: Chromium invokes this whenever any editable element (including
+     * Shadow DOM and cross-origin iframes) gains or loses text-input focus, removing the need
+     * for a JS bridge (`addJavascriptInterface`) or DOM `focusin`/`focusout` listeners.
+     */
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+        val ic = super.onCreateInputConnection(outAttrs)
+        val editingNow = ic != null && outAttrs.inputType != InputType.TYPE_NULL
+        updateEditingState(editingNow)
+        return ic
+    }
+
+    private fun updateEditingState(editing: Boolean) {
+        if (isEditingText == editing) return
+        isEditingText = editing
+        post {
+            listener?.onEditingStateChanged(editing)
+        }
+    }
+
     fun exitTextInput() {
-        isEditingText = false
-        listener?.onEditingStateChanged(false)
+        updateEditingState(false)
         evaluateJavascript("if (document.activeElement) document.activeElement.blur();", null)
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(windowToken, 0)
-    }
-
-    inner class NavJsBridge {
-        @JavascriptInterface
-        fun onEditingChanged(editing: Boolean) {
-            isEditingText = editing
-            post {
-                if (editing) {
-                    requestFocus()
-                    val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                    imm?.showSoftInput(this@T9WebView, InputMethodManager.SHOW_IMPLICIT)
-                }
-                listener?.onEditingStateChanged(editing)
-            }
-        }
     }
 }

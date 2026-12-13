@@ -355,24 +355,6 @@
     return serializeTarget(focusedEl);
   }
 
-  function activateFocused() {
-    if (!focusedEl || !document.contains(focusedEl)) {
-      return JSON.stringify({ found: false, kind: 'none' });
-    }
-    var kind = elementKind(focusedEl);
-    if (kind !== 'input') {
-      try {
-        focusedEl.focus();
-        focusedEl.click();
-      } catch (e) {}
-    } else {
-      try {
-        focusedEl.focus();
-      } catch (e) {}
-    }
-    return serializeTarget(focusedEl);
-  }
-
   function getFocusedTarget() {
     if (!focusedEl || !document.contains(focusedEl) || !isVisible(focusedEl)) {
       return JSON.stringify({ found: false, kind: 'none' });
@@ -395,9 +377,9 @@
   }
 
   /**
-   * Opera Mini 8 style Single-Column View:
-   * Forces wide desktop layouts, tables, and long links to wrap cleanly inside narrow T9 screens
-   * with zero horizontal clipping.
+   * Single-Column View fallback:
+   * Native WebView (`useWideViewPort=false` + `LayoutAlgorithm.TEXT_AUTOSIZING`) handles responsive
+   * sites with zero DOM mutation. Only inject CSS reflow when actual horizontal overflow exists.
    */
   function setSingleColumn(enabled) {
     var existing = document.getElementById('__t9_single_col_style');
@@ -405,19 +387,26 @@
       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
       return;
     }
-    var head = document.head || document.documentElement;
-    if (head) {
-      var vp = document.querySelector('meta[name="viewport"]');
-      if (!vp) {
-        vp = document.createElement('meta');
-        vp.name = 'viewport';
-        vp.content = 'width=device-width, initial-scale=1.0';
-        head.appendChild(vp);
-      } else if (vp.content && vp.content.indexOf('device-width') === -1) {
-        vp.content = 'width=device-width, initial-scale=1.0';
-      }
-    }
     if (existing) return;
+    var vw = window.innerWidth || (document.documentElement ? document.documentElement.clientWidth : 0) || 225;
+    var sw = Math.max(
+      document.documentElement ? document.documentElement.scrollWidth : 0,
+      document.body ? document.body.scrollWidth : 0
+    );
+    if (sw <= vw + 4) {
+      return;
+    }
+    var head = document.head || document.documentElement;
+    if (!head) return;
+    var vp = document.querySelector('meta[name="viewport"]');
+    if (!vp) {
+      vp = document.createElement('meta');
+      vp.name = 'viewport';
+      vp.content = 'width=device-width, initial-scale=1.0';
+      head.appendChild(vp);
+    } else if (vp.content && vp.content.indexOf('device-width') === -1) {
+      vp.content = 'width=device-width, initial-scale=1.0';
+    }
     var st = document.createElement('style');
     st.id = '__t9_single_col_style';
     st.textContent =
@@ -434,35 +423,12 @@
     head.appendChild(st);
   }
 
-  function isEditing() {
-    var ae = document.activeElement;
-    if (!ae) return false;
-    var tag = (ae.tagName || '').toLowerCase();
-    if (tag === 'textarea' || ae.isContentEditable) return true;
-    if (tag === 'input') {
-      var t = (ae.type || 'text').toLowerCase();
-      return t !== 'button' && t !== 'submit' && t !== 'reset' && t !== 'checkbox' && t !== 'radio';
-    }
-    return false;
-  }
-
-  function notifyEditing() {
-    if (window.T9Bridge && window.T9Bridge.onEditingChanged) {
-      window.T9Bridge.onEditingChanged(isEditing());
-    }
-  }
-
-  document.addEventListener('focusin', notifyEditing, true);
-  document.addEventListener('focusout', function() { setTimeout(notifyEditing, 50); }, true);
-
   window.__t9Nav = {
     hitTestPoint: hitTestPoint,
     moveFocus: moveFocus,
-    activateFocused: activateFocused,
     getFocusedTarget: getFocusedTarget,
     clearFocusRing: clearFocusRing,
     setNightMode: setNightMode,
-    setSingleColumn: setSingleColumn,
-    isEditing: isEditing
+    setSingleColumn: setSingleColumn
   };
 })();
