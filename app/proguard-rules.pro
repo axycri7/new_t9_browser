@@ -1,5 +1,5 @@
-# Keep JS bridge annotations and methods used by nav_engine.js
--keepattributes *Annotation*
--keepclassmembers class com.t9mini.browser.web.T9WebView$NavJsBridge {
-    @android.webkit.JavascriptInterface <methods>;
+# T9Mini Browser R8 / ProGuard rules
+# Keep OEM keycode reflection lookups intact
+-keep class android.view.KeyEvent {
+    public static int keyCodeFromString(java.lang.String);
 }
