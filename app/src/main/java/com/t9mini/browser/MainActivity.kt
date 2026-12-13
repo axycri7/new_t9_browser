@@ -787,6 +787,7 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             night = isNightActive(),
             slot = slot,
             existing = existing,
+            hasDedicatedCenterSoftkey = hasDedicatedCenterSoftkey,
             onSave = { title, rawUrl ->
                 val normalized = UrlNormalizer.normalize(rawUrl, prefs.searchEngine)
                 db.upsertSpeedDial(slot, title, normalized)
