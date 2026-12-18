@@ -17,6 +17,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.t9mini.browser.R
@@ -35,7 +36,10 @@ class UrlInputOverlay @JvmOverloads constructor(
 
     private val header = TextView(context)
     val editText = EditText(context)
+    private val suggestionsScroll = ScrollView(context)
     private val suggestionsBox = LinearLayout(context)
+    private val emptyHint = TextView(context)
+    private val suggestionRows = ArrayList<LinearLayout>()
 
     private var suggestions: List<Pair<String, String>> = emptyList()
     private var selectedSuggestion: Int = -1
@@ -74,7 +78,7 @@ class UrlInputOverlay @JvmOverloads constructor(
         editText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         editText.isSingleLine = true
         editText.imeOptions = EditorInfo.IME_ACTION_GO
-        editText.setPadding(dp(4), dp(3), dp(4), dp(3))
+        editText.setPadding(dp(6), dp(5), dp(6), dp(5))
         editText.setOnEditorActionListener { _, _, _ ->
             if (isShowing()) submitCurrent()
             true
@@ -90,9 +94,21 @@ class UrlInputOverlay @JvmOverloads constructor(
         addView(editText, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         suggestionsBox.orientation = VERTICAL
+        suggestionsScroll.isFocusable = false
+        suggestionsScroll.isFocusableInTouchMode = false
+        suggestionsScroll.overScrollMode = View.OVER_SCROLL_NEVER
+        suggestionsScroll.addView(suggestionsBox, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
         val sugLp = LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f)
         sugLp.topMargin = dp(4)
-        addView(suggestionsBox, sugLp)
+        addView(suggestionsScroll, sugLp)
+
+        emptyHint.text = "Type URL or search query · Press Go"
+        emptyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+        emptyHint.gravity = Gravity.CENTER_HORIZONTAL
+        emptyHint.setPadding(dp(6), dp(12), dp(6), dp(12))
+        emptyHint.visibility = View.GONE
+        addView(emptyHint, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     fun show(initialUrl: String, night: Boolean, customHeader: String = "GO TO ADDRESS / SEARCH") {
@@ -103,14 +119,16 @@ class UrlInputOverlay @JvmOverloads constructor(
 
         val bg = ContextCompat.getColor(context, if (night) R.color.content_bg_night else R.color.content_bg_light)
         val fg = ContextCompat.getColor(context, if (night) R.color.tile_text_night else R.color.tile_text_light)
-        val inputBg = ContextCompat.getColor(context, if (night) R.color.url_box_bg_night else R.color.url_box_bg_light)
-        val inputFg = ContextCompat.getColor(context, if (night) R.color.url_box_text_night else R.color.url_box_text_light)
+        val subFg = ContextCompat.getColor(
+            context,
+            if (night) R.color.content_subtext_night else R.color.content_subtext_light
+        )
 
         setBackgroundColor(bg)
         header.setTextColor(fg)
-        editText.setBackgroundColor(inputBg)
-        editText.setTextColor(inputFg)
-        editText.setHintTextColor(Color.GRAY)
+        editText.setTextColor(fg)
+        editText.setHintTextColor(subFg)
+        emptyHint.setTextColor(subFg)
 
         val clean = if (initialUrl.startsWith("t9mini://")) "" else initialUrl
         editText.isEnabled = true
@@ -224,10 +242,23 @@ class UrlInputOverlay @JvmOverloads constructor(
 
     private fun renderSuggestions() {
         suggestionsBox.removeAllViews()
+        suggestionRows.clear()
+
+        if (suggestions.isEmpty()) {
+            suggestionsScroll.visibility = View.GONE
+            emptyHint.visibility = View.VISIBLE
+            return
+        }
+        suggestionsScroll.visibility = View.VISIBLE
+        emptyHint.visibility = View.GONE
+
         val selBg = ContextCompat.getColor(context, R.color.selection_bg)
         val tileBg = ContextCompat.getColor(context, if (nightMode) R.color.tile_bg_night else R.color.tile_bg_light)
         val fg = ContextCompat.getColor(context, if (nightMode) R.color.tile_text_night else R.color.tile_text_light)
-        val subFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
+        val subFg = ContextCompat.getColor(
+            context,
+            if (nightMode) R.color.content_subtext_night else R.color.content_subtext_light
+        )
 
         suggestions.forEachIndexed { idx, (title, url) ->
             val selected = idx == selectedSuggestion
@@ -237,7 +268,6 @@ class UrlInputOverlay @JvmOverloads constructor(
             row.setPadding(dp(4), dp(3), dp(4), dp(3))
             row.setBackgroundColor(if (selected) selBg else tileBg)
             row.setOnClickListener {
-                hide()
                 onSubmitUrl?.invoke(url)
             }
             row.isFocusable = false
@@ -281,6 +311,18 @@ class UrlInputOverlay @JvmOverloads constructor(
             val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
             lp.bottomMargin = dp(2)
             suggestionsBox.addView(row, lp)
+            suggestionRows.add(row)
+        }
+
+        suggestionRows.getOrNull(selectedSuggestion)?.let { target ->
+            suggestionsScroll.post {
+                val top = target.top
+                val bottom = target.bottom
+                val svTop = suggestionsScroll.scrollY
+                val svBottom = svTop + suggestionsScroll.height
+                if (top < svTop) suggestionsScroll.smoothScrollTo(0, top)
+                else if (bottom > svBottom) suggestionsScroll.smoothScrollTo(0, bottom - suggestionsScroll.height)
+            }
         }
     }
 

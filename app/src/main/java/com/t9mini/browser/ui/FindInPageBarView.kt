@@ -1,7 +1,7 @@
 package com.t9mini.browser.ui
 
 import android.content.Context
-import android.graphics.Color
+import android.graphics.Typeface
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.AttributeSet
@@ -50,10 +50,11 @@ class FindInPageBarView @JvmOverloads constructor(
         input.isFocusable = false
         input.isFocusableInTouchMode = false
         input.hint = context.getString(R.string.find_hint)
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        input.includeFontPadding = false
         input.isSingleLine = true
         input.imeOptions = EditorInfo.IME_ACTION_SEARCH
-        input.setPadding(dp(4), 0, dp(4), 0)
+        input.setPadding(dp(5), dp(1), dp(5), dp(1))
         input.setOnEditorActionListener { _, _, _ ->
             if (isShowing()) onFindNext?.invoke(true)
             true
@@ -66,18 +67,20 @@ class FindInPageBarView @JvmOverloads constructor(
             }
         })
 
-        countView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-        countView.setPadding(dp(4), 0, dp(4), 0)
+        countView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+        countView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+        countView.includeFontPadding = false
+        countView.setPadding(dp(5), 0, dp(4), 0)
         countView.text = "0/0"
 
         prevBtn.text = "▲"
-        prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        prevBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         prevBtn.setPadding(dp(4), 0, dp(4), 0)
         prevBtn.setOnClickListener { onFindNext?.invoke(false) }
         prevBtn.isFocusable = false
 
         nextBtn.text = "▼"
-        nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+        nextBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         nextBtn.setPadding(dp(4), 0, dp(4), 0)
         nextBtn.setOnClickListener { onFindNext?.invoke(true) }
         nextBtn.isFocusable = false
@@ -92,14 +95,12 @@ class FindInPageBarView @JvmOverloads constructor(
 
     fun applyTheme(night: Boolean) {
         val bg = ContextCompat.getColor(context, if (night) R.color.chrome_bg_night else R.color.chrome_bg_light)
-        val inputBg = ContextCompat.getColor(context, if (night) R.color.url_box_bg_night else R.color.url_box_bg_light)
-        val inputFg = ContextCompat.getColor(context, if (night) R.color.url_box_text_night else R.color.url_box_text_light)
         val fg = ContextCompat.getColor(context, if (night) R.color.chrome_text_night else R.color.chrome_text_light)
+        val hintFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
 
         setBackgroundColor(bg)
-        input.setBackgroundColor(inputBg)
-        input.setTextColor(inputFg)
-        input.setHintTextColor(Color.GRAY)
+        input.setTextColor(fg)
+        input.setHintTextColor(hintFg)
         countView.setTextColor(fg)
         prevBtn.setTextColor(fg)
         nextBtn.setTextColor(fg)

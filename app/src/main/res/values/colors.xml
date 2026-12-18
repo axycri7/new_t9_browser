@@ -17,6 +17,7 @@
     <color name="tile_bg_light">#FFFFFF</color>
     <color name="tile_border_light">#B8C0CC</color>
     <color name="tile_text_light">#1A1E24</color>
+    <color name="content_subtext_light">#5A6473</color>
 
     <!-- Night Mode High-Contrast Palette -->
     <color name="chrome_bg_night">#111317</color>
@@ -29,4 +30,5 @@
     <color name="tile_bg_night">#1C2026</color>
     <color name="tile_border_night">#363D49</color>
     <color name="tile_text_night">#DCE2EA</color>
+    <color name="content_subtext_night">#9AA6B6</color>
 </resources>

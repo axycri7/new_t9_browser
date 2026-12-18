@@ -61,7 +61,8 @@ class ShortcutHintOverlay @JvmOverloads constructor(
             "#1 URL   #2 Marks  #3 Find\n" +
             "#4 Home  #5 Hist   #6 Info\n" +
             "#7 Set   #8 Mode   #9 Night\n" +
-            "#0 Load  1 Ctx     5 Zoom"
+            "#0 Load  1 Ctx     5 Zoom\n" +
+            "Hold Back: Speed Dial"
         visibility = View.VISIBLE
         bringToFront()
     }
@@ -88,7 +89,6 @@ class ShortcutHintOverlay @JvmOverloads constructor(
         card.background = GradientDrawable().apply {
             setColor(bg)
             setStroke(dp(1), border)
-            cornerRadius = dp(2).toFloat()
         }
         titleView.setTextColor(border)
         bodyView.setTextColor(Color.WHITE)

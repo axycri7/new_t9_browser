@@ -145,9 +145,13 @@ class AddressBarView @JvmOverloads constructor(
     fun setTitleOrUrl(text: String, isSecure: Boolean, isLoading: Boolean, isHome: Boolean = false) {
         titleView.text = text
         UiTypography.applyCompactHeadingWeight(titleView, text)
+        val homeTint = ContextCompat.getColor(
+            context,
+            if (isNightMode) R.color.chrome_text_night else R.color.chrome_text_light
+        )
         val (resId, tint) = when {
             isLoading -> R.drawable.ic_refresh to ContextCompat.getColor(context, R.color.progress_accent)
-            isHome -> R.drawable.ic_home to ContextCompat.getColor(context, R.color.chrome_text_light)
+            isHome -> R.drawable.ic_home to homeTint
             isSecure -> R.drawable.ic_lock to Color.parseColor("#5CD685")
             else -> R.drawable.ic_globe to ContextCompat.getColor(context, R.color.chrome_subtext_light)
         }

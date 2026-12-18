@@ -2,6 +2,7 @@ package com.t9mini.browser.ui
 
 import android.content.Context
 import android.graphics.Typeface
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -22,6 +23,8 @@ class SoftkeyBarView @JvmOverloads constructor(
 
     private val divider = View(context)
     private val slotsRow = LinearLayout(context)
+    private val sepLeft = View(context)
+    private val sepRight = View(context)
     private val leftText = TextView(context)
     private val centerText = TextView(context)
     private val rightText = TextView(context)
@@ -55,7 +58,9 @@ class SoftkeyBarView @JvmOverloads constructor(
         rightText.isFocusable = false
 
         slotsRow.addView(leftText, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        slotsRow.addView(sepLeft, LayoutParams(dp(1), dp(12)))
         slotsRow.addView(centerText, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        slotsRow.addView(sepRight, LayoutParams(dp(1), dp(12)))
         slotsRow.addView(rightText, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
 
         addView(slotsRow, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -68,6 +73,7 @@ class SoftkeyBarView @JvmOverloads constructor(
         tv.gravity = gravity
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
         tv.isSingleLine = true
+        tv.ellipsize = TextUtils.TruncateAt.END
         if (bold) {
             tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -91,6 +97,9 @@ class SoftkeyBarView @JvmOverloads constructor(
 
         setBackgroundColor(bg)
         divider.setBackgroundColor(border)
+        val slotSepColor = if (night) android.graphics.Color.parseColor("#252A33") else ContextCompat.getColor(context, R.color.chrome_bg_light_pressed)
+        sepLeft.setBackgroundColor(slotSepColor)
+        sepRight.setBackgroundColor(slotSepColor)
         leftText.setTextColor(fg)
         centerText.setTextColor(accent)
         rightText.setTextColor(fg)

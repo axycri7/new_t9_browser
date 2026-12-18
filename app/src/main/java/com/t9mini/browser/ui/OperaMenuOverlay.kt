@@ -76,6 +76,17 @@ class OperaMenuOverlay @JvmOverloads constructor(
         addView(menuScrollView, lp)
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0) return
+        val targetW = (w * 0.82f).toInt().coerceIn(dp(176), dp(224))
+        val lp = menuScrollView.layoutParams as LayoutParams
+        if (lp.width != targetW) {
+            lp.width = targetW
+            menuScrollView.layoutParams = lp
+        }
+    }
+
     fun show(menuItems: List<MenuItem>, night: Boolean, triggerKey: LogicalKey? = null) {
         items = menuItems
         selectedIndex = 0

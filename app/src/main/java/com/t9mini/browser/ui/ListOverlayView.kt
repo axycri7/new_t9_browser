@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -40,6 +41,7 @@ class ListOverlayView @JvmOverloads constructor(
     )
 
     private val headerText = TextView(context)
+    private val headerDivider = View(context)
     private val tabStrip = LinearLayout(context)
     private val scrollView = ScrollView(context)
     private val listContainer = LinearLayout(context)
@@ -78,9 +80,11 @@ class ListOverlayView @JvmOverloads constructor(
         headerText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         headerText.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         headerText.includeFontPadding = false
-        headerText.setPadding(dp(4), dp(2), dp(4), dp(2))
+        headerText.setPadding(dp(4), dp(3), dp(4), dp(3))
         headerText.isSingleLine = true
         addView(headerText, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+
+        addView(headerDivider, LayoutParams(LayoutParams.MATCH_PARENT, dp(1)))
 
         tabStrip.orientation = HORIZONTAL
         tabStrip.visibility = View.GONE
@@ -229,10 +233,12 @@ class ListOverlayView @JvmOverloads constructor(
         val bg = ContextCompat.getColor(context, if (nightMode) R.color.content_bg_night else R.color.content_bg_light)
         val headerBg = ContextCompat.getColor(context, if (nightMode) R.color.chrome_bg_night else R.color.chrome_bg_light)
         val headerFg = ContextCompat.getColor(context, if (nightMode) R.color.chrome_text_night else R.color.chrome_text_light)
+        val dividerColor = ContextCompat.getColor(context, if (nightMode) R.color.chrome_border_night else R.color.chrome_border_light)
 
         setBackgroundColor(bg)
         headerText.setBackgroundColor(headerBg)
         headerText.setTextColor(headerFg)
+        headerDivider.setBackgroundColor(dividerColor)
 
         if (tabTitles.isNotEmpty()) {
             headerText.visibility = View.GONE
@@ -246,17 +252,21 @@ class ListOverlayView @JvmOverloads constructor(
         listContainer.removeAllViews()
         rowBindings.clear()
 
+        val subFg = ContextCompat.getColor(
+            context,
+            if (nightMode) R.color.content_subtext_night else R.color.content_subtext_light
+        )
+
         if (items.isEmpty()) {
             scrollView.visibility = View.GONE
             emptyView.visibility = View.VISIBLE
-            emptyView.setTextColor(ContextCompat.getColor(context, R.color.chrome_subtext_light))
+            emptyView.setTextColor(subFg)
             return
         }
 
         scrollView.visibility = View.VISIBLE
         emptyView.visibility = View.GONE
 
-        val subFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
         val iconSlotSize = dp(24)
 
         items.forEachIndexed { idx, item ->
@@ -368,7 +378,10 @@ class ListOverlayView @JvmOverloads constructor(
         val tileBg = ContextCompat.getColor(context, if (nightMode) R.color.tile_bg_night else R.color.tile_bg_light)
         val altBg = ContextCompat.getColor(context, if (nightMode) R.color.content_bg_night else R.color.content_bg_light)
         val fg = ContextCompat.getColor(context, if (nightMode) R.color.tile_text_night else R.color.tile_text_light)
-        val subFg = ContextCompat.getColor(context, R.color.chrome_subtext_light)
+        val subFg = ContextCompat.getColor(
+            context,
+            if (nightMode) R.color.content_subtext_night else R.color.content_subtext_light
+        )
         val accent = ContextCompat.getColor(context, R.color.focus_highlight)
 
         rowBindings.forEachIndexed { idx, b ->
@@ -378,9 +391,14 @@ class ListOverlayView @JvmOverloads constructor(
             b.title.setTextColor(if (selected) Color.WHITE else fg)
             b.valueRight?.setTextColor(if (selected) Color.parseColor("#FFE0A3") else accent)
             b.subtitle?.setTextColor(if (selected) Color.parseColor("#D8E6FA") else subFg)
-            // Only tint vector fallback icons (never tint real decoded BitmapDrawable favicons)
-            if (b.icon != null && b.icon.drawable !is android.graphics.drawable.BitmapDrawable) {
-                b.icon.setColorFilter(if (selected) Color.WHITE else subFg, PorterDuff.Mode.SRC_IN)
+            val iconView = b.icon
+            if (iconView != null) {
+                iconView.background = null
+                if (iconView.drawable !is BitmapDrawable) {
+                    iconView.setColorFilter(if (selected) Color.WHITE else subFg, PorterDuff.Mode.SRC_IN)
+                } else {
+                    iconView.clearColorFilter()
+                }
             }
         }
 

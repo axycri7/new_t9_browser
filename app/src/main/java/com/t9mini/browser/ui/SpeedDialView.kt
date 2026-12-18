@@ -276,7 +276,10 @@ class SpeedDialView @JvmOverloads constructor(
         val tileText = ContextCompat.getColor(context, if (nightMode) R.color.tile_text_night else R.color.tile_text_light)
         val focusBorder = ContextCompat.getColor(context, R.color.focus_highlight)
         val focusBg = ContextCompat.getColor(context, R.color.selection_bg)
-        val subColor = ContextCompat.getColor(context, R.color.chrome_subtext_light)
+        val subColor = ContextCompat.getColor(
+            context,
+            if (nightMode) R.color.content_subtext_night else R.color.content_subtext_light
+        )
 
         for (holder in tiles) {
             val isSelected = holder.slot == selectedSlot
@@ -292,7 +295,8 @@ class SpeedDialView @JvmOverloads constructor(
 
             holder.badge.setTextColor(if (isSelected) focusBorder else subColor)
             if (item != null && item.url.isNotBlank()) {
-                holder.accentStrip.visibility = View.VISIBLE
+                // Suppress top accent bar on the focused tile so it never clashes with the 2dp orange frame
+                holder.accentStrip.visibility = if (isSelected) View.INVISIBLE else View.VISIBLE
                 holder.accentStrip.setBackgroundColor(accentForHost(item.url))
                 holder.icon.visibility = View.VISIBLE
                 val fallbackTint = if (isSelected) Color.WHITE else accentForHost(item.url)
