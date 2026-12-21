@@ -70,5 +70,8 @@ interface BrowserHost {
     fun confirmDestructive(targetKey: String, hintToast: String): Boolean
     fun disarmDestructiveAction()
     fun copyToClipboard(label: String, text: String)
+    fun shareCurrentPage()
+    fun isDefaultBrowser(): Boolean
+    fun requestSetDefaultBrowser()
     fun toast(msg: String)
 }

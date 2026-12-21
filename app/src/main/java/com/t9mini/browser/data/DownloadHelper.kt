@@ -19,8 +19,8 @@ import java.io.File
 
 /**
  * Lightweight download & Save Image manager compatible with Android API 22..36.
- * Uses Android's DownloadManager (with WebView cookies & UA) for http/https URLs and
- * direct MediaStore / File saving for inline `data:image/...;base64,...` images.
+ * Uses Android's DownloadManager (with WebView cookies, UA & Referer) for http/https URLs and
+ * direct MediaStore / File saving for inline `data:` and fetched `blob:` payloads of any file type.
  */
 class DownloadHelper(
     private val context: Context,
@@ -37,10 +37,16 @@ class DownloadHelper(
         userAgent: String?,
         contentDisposition: String? = null,
         mimeType: String? = null,
-        isImage: Boolean = false
+        isImage: Boolean = false,
+        referer: String? = null
     ): EnqueueResult {
         if (url.startsWith("data:", ignoreCase = true)) {
-            return saveDataUriImage(url)
+            val guessedName = contentDisposition?.let { URLUtil.guessFileName("https://local/file", it, mimeType) }
+            return saveDataUri(
+                dataUri = url,
+                suggestedFileName = guessedName,
+                mimeHint = mimeType
+            )
         }
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             return EnqueueResult(false, "", "Unsupported URL scheme")
@@ -62,6 +68,9 @@ class DownloadHelper(
                 }
                 userAgent?.takeIf { it.isNotBlank() }?.let {
                     addRequestHeader("User-Agent", it)
+                }
+                referer?.takeIf { it.isNotBlank() }?.let {
+                    addRequestHeader("Referer", it)
                 }
                 if (canWritePublicDownloads()) {
                     setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
@@ -127,17 +136,41 @@ class DownloadHelper(
         }
     }
 
-    private fun saveDataUriImage(dataUri: String): EnqueueResult {
+    /**
+     * Saves an inline `data:` payload (including fetched `blob:` downloads) of any MIME type
+     * into the Downloads directory and logs it in the Downloads library.
+     */
+    fun saveDataUri(
+        dataUri: String,
+        suggestedFileName: String? = null,
+        mimeHint: String? = null
+    ): EnqueueResult {
         val commaIdx = dataUri.indexOf(',')
-        if (commaIdx <= 0) return EnqueueResult(false, "", "Invalid image data")
+        if (commaIdx <= 0 || !dataUri.startsWith("data:", ignoreCase = true)) {
+            return EnqueueResult(false, "", "Invalid file data")
+        }
         val header = dataUri.substring(5, commaIdx)
         val isBase64 = header.contains(";base64", ignoreCase = true)
-        val mime = header.substringBefore(';').ifBlank { "image/png" }
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-        val fileName = "t9img_${System.currentTimeMillis()}.$ext"
+        val headerMime = header.substringBefore(';').trim()
+        val mime = when {
+            headerMime.isNotBlank() && headerMime != "application/octet-stream" -> headerMime
+            !mimeHint.isNullOrBlank() -> mimeHint.trim()
+            else -> "application/octet-stream"
+        }
+        val isImage = mime.startsWith("image/", ignoreCase = true)
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+            ?: if (isImage) "png" else "bin"
+        val rawName = suggestedFileName?.takeIf { it.isNotBlank() }
+            ?: "${if (isImage) "t9img" else "t9file"}_${System.currentTimeMillis()}.$ext"
+        val fileName = sanitizeFileName(rawName, ext)
+
         return try {
             val payload = dataUri.substring(commaIdx + 1)
-            val bytes = if (isBase64) Base64.decode(payload, Base64.DEFAULT) else payload.toByteArray()
+            val bytes = if (isBase64) {
+                Base64.decode(payload, Base64.DEFAULT)
+            } else {
+                Uri.decode(payload).toByteArray(Charsets.UTF_8)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val cv = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -158,7 +191,7 @@ class DownloadHelper(
                 File(dir, fileName).writeBytes(bytes)
             }
             db.recordDownload(-1L, fileName, "data:$mime", mime)
-            EnqueueResult(true, fileName, "Saved image: $fileName")
+            EnqueueResult(true, fileName, if (isImage) "Saved image: $fileName" else "Saved: $fileName")
         } catch (e: Exception) {
             EnqueueResult(false, fileName, "Save failed: ${e.message ?: "error"}")
         }

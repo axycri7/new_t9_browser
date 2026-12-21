@@ -4,11 +4,16 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.text.InputType
 import android.util.TypedValue
+import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.SslErrorHandler
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.t9mini.browser.data.SpeedDialItem
 import com.t9mini.browser.util.UrlNormalizer
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Platform [AlertDialog] helpers using DeviceDefault alert themes so OEM frameworks
@@ -119,5 +124,199 @@ object NativeDialogs {
         }
 
         builder.show()
+    }
+
+    fun showJsAlert(
+        activity: Activity,
+        night: Boolean,
+        title: String,
+        message: String,
+        result: JsResult
+    ) {
+        val settled = AtomicBoolean(false)
+        val confirmOnce = {
+            if (settled.compareAndSet(false, true)) result.confirm()
+        }
+        AlertDialog.Builder(activity, alertTheme(night))
+            .setTitle(title.ifBlank { "Page says" })
+            .setMessage(message)
+            .setPositiveButton("OK") { _, _ -> confirmOnce() }
+            .setOnCancelListener { confirmOnce() }
+            .setOnDismissListener { confirmOnce() }
+            .show()
+    }
+
+    fun showJsConfirm(
+        activity: Activity,
+        night: Boolean,
+        title: String,
+        message: String,
+        result: JsResult,
+        positiveLabel: String = "OK",
+        negativeLabel: String = "Cancel"
+    ) {
+        val settled = AtomicBoolean(false)
+        val settle: (Boolean) -> Unit = { accepted ->
+            if (settled.compareAndSet(false, true)) {
+                if (accepted) result.confirm() else result.cancel()
+            }
+        }
+        AlertDialog.Builder(activity, alertTheme(night))
+            .setTitle(title.ifBlank { "Confirm" })
+            .setMessage(message)
+            .setPositiveButton(positiveLabel) { _, _ -> settle(true) }
+            .setNegativeButton(negativeLabel) { _, _ -> settle(false) }
+            .setOnCancelListener { settle(false) }
+            .setOnDismissListener { settle(false) }
+            .show()
+    }
+
+    fun showJsPrompt(
+        activity: Activity,
+        night: Boolean,
+        title: String,
+        message: String,
+        defaultValue: String?,
+        result: JsPromptResult
+    ) {
+        val settled = AtomicBoolean(false)
+        val builder = AlertDialog.Builder(activity, alertTheme(night))
+        val dialogCtx = builder.context
+        val density = dialogCtx.resources.displayMetrics.density
+        val padH = UiMetrics.dpToPx(12, density)
+        val padV = UiMetrics.dpToPx(6, density)
+
+        val container = LinearLayout(dialogCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+        }
+        val input = EditText(dialogCtx).apply {
+            isSingleLine = true
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setText(defaultValue.orEmpty())
+            setSelection(text?.length ?: 0)
+        }
+        container.addView(input)
+
+        val settleCancel = {
+            if (settled.compareAndSet(false, true)) result.cancel()
+        }
+
+        builder
+            .setTitle(title.ifBlank { "Prompt" })
+            .setMessage(message)
+            .setView(container)
+            .setPositiveButton("OK") { _, _ ->
+                if (settled.compareAndSet(false, true)) {
+                    result.confirm(input.text?.toString().orEmpty())
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ -> settleCancel() }
+            .setOnCancelListener { settleCancel() }
+            .setOnDismissListener { settleCancel() }
+            .show()
+    }
+
+    fun showHttpAuth(
+        activity: Activity,
+        night: Boolean,
+        host: String,
+        realm: String,
+        handler: HttpAuthHandler
+    ) {
+        val settled = AtomicBoolean(false)
+        val builder = AlertDialog.Builder(activity, alertTheme(night))
+        val dialogCtx = builder.context
+        val density = dialogCtx.resources.displayMetrics.density
+        val padH = UiMetrics.dpToPx(12, density)
+        val padV = UiMetrics.dpToPx(6, density)
+
+        val container = LinearLayout(dialogCtx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+        }
+        val userInput = EditText(dialogCtx).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+            isSingleLine = true
+            hint = "Username"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        val passInput = EditText(dialogCtx).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+            hint = "Password"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        container.addView(userInput)
+        container.addView(passInput)
+
+        val settleCancel = {
+            if (settled.compareAndSet(false, true)) handler.cancel()
+        }
+
+        val subtitle = if (realm.isNotBlank()) "$host ($realm)" else host
+        builder
+            .setTitle("Sign in required")
+            .setMessage(subtitle)
+            .setView(container)
+            .setPositiveButton("Sign in") { _, _ ->
+                if (settled.compareAndSet(false, true)) {
+                    handler.proceed(
+                        userInput.text?.toString().orEmpty(),
+                        passInput.text?.toString().orEmpty()
+                    )
+                }
+            }
+            .setNegativeButton("Cancel") { _, _ -> settleCancel() }
+            .setOnCancelListener { settleCancel() }
+            .setOnDismissListener { settleCancel() }
+            .show()
+    }
+
+    fun showSslError(
+        activity: Activity,
+        night: Boolean,
+        host: String,
+        reason: String,
+        handler: SslErrorHandler
+    ) {
+        val settled = AtomicBoolean(false)
+        val settle: (Boolean) -> Unit = { proceed ->
+            if (settled.compareAndSet(false, true)) {
+                if (proceed) handler.proceed() else handler.cancel()
+            }
+        }
+        AlertDialog.Builder(activity, alertTheme(night))
+            .setTitle("Security Warning")
+            .setMessage("Certificate problem on $host:\n$reason\n\nGo back unless you trust this site.")
+            .setNegativeButton("Go Back") { _, _ -> settle(false) }
+            .setPositiveButton("Proceed") { _, _ -> settle(true) }
+            .setOnCancelListener { settle(false) }
+            .setOnDismissListener { settle(false) }
+            .show()
+    }
+
+    fun showWebPermissionPrompt(
+        activity: Activity,
+        night: Boolean,
+        host: String,
+        permissionSummary: String,
+        onAllow: () -> Unit,
+        onDeny: () -> Unit
+    ) {
+        val settled = AtomicBoolean(false)
+        val settle: (Boolean) -> Unit = { allowed ->
+            if (settled.compareAndSet(false, true)) {
+                if (allowed) onAllow() else onDeny()
+            }
+        }
+        AlertDialog.Builder(activity, alertTheme(night))
+            .setTitle("Permission Request")
+            .setMessage("$host wants to use:\n$permissionSummary")
+            .setPositiveButton("Allow") { _, _ -> settle(true) }
+            .setNegativeButton("Deny") { _, _ -> settle(false) }
+            .setOnCancelListener { settle(false) }
+            .setOnDismissListener { settle(false) }
+            .show()
     }
 }

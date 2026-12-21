@@ -71,6 +71,7 @@ class MenuScreen(
             items.add(OperaMenuOverlay.MenuItem("new_tab", "New Tab", "*1", R.drawable.ic_add))
         } else {
             items.add(OperaMenuOverlay.MenuItem("add_bm", "Bookmark Page", "", R.drawable.ic_add))
+            items.add(OperaMenuOverlay.MenuItem("share", "Share Page", "", R.drawable.ic_forward))
             items.add(OperaMenuOverlay.MenuItem("find", "Find in Page", "#3", R.drawable.ic_search))
         }
         items.add(OperaMenuOverlay.MenuItem("settings", "Settings", "#7", R.drawable.ic_settings))
@@ -125,6 +126,7 @@ class MenuScreen(
             "edit_sd" -> host.openSpeedDialEditor(host.selectedSpeedDialSlot(), host.selectedSpeedDialItem())
             "history" -> host.screenStack.push(LibraryScreen(host, LibraryTab.HISTORY))
             "downloads" -> host.screenStack.push(LibraryScreen(host, LibraryTab.DOWNLOADS))
+            "share" -> host.shareCurrentPage()
             "find" -> host.openFindInPage()
             "nav_mode" -> host.toggleNavMode()
             "night" -> host.toggleNightMode()

@@ -1,25 +1,41 @@
 package com.t9mini.browser
 
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebStorage
+import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.view.ViewCompat
@@ -66,6 +82,7 @@ import com.t9mini.browser.ui.screens.TabsScreen
 import com.t9mini.browser.util.UrlNormalizer
 import com.t9mini.browser.web.PointerOverlayView
 import com.t9mini.browser.web.T9WebView
+import com.t9mini.browser.web.WebFeatureHost
 import com.t9mini.browser.web.WebNavigationController
 import com.t9mini.browser.web.WebTargetInfo
 
@@ -89,7 +106,16 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     private lateinit var chordController: ShortcutChordController
     private lateinit var navController: WebNavigationController
     private lateinit var softkeyAdapter: SoftkeyBarAdapter
+    private lateinit var featureHost: WebFeatureHost
     private var activeBottomBarMode: BottomBarMode? = null
+
+    private val defaultBrowserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (::screenStack.isInitialized && screenStack.current() is SettingsScreen) {
+            screenStack.refreshCurrentTheme()
+        }
+    }
 
     private lateinit var rootLayout: LinearLayout
     private lateinit var addressBar: AddressBarView
@@ -160,24 +186,50 @@ class MainActivity : AppCompatActivity(), BrowserHost {
             isNightProvider = { isNightActive() },
             onTopChanged = { _, current -> onTopScreenChanged(current) }
         )
+        featureHost = WebFeatureHost(
+            activity = this,
+            isNightProvider = { isNightActive() },
+            onToast = { toast(it) },
+            onAfterFullscreenVideoChanged = { active ->
+                if (!active) applySystemBarMode()
+            }
+        )
 
         buildViewHierarchy()
         setupSystemBarAdaptation()
         initControllers()
         applyGlobalThemeAndSettings()
 
-        val initialUrl = intent?.dataString
-        tabManager.createTab(initialUrl)
+        val initialUrl = extractIncomingUrl(intent)
+        val initialTab = tabManager.createTab(initialUrl)
+        if (!initialUrl.isNullOrBlank()) {
+            initialTab.openedFromExternalIntent = true
+        }
         syncActiveTabUi()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val url = intent.dataString
-        if (!url.isNullOrBlank()) {
+        setIntent(intent)
+        val rawUrl = extractIncomingUrl(intent)
+        if (!rawUrl.isNullOrBlank()) {
+            val normalized = UrlNormalizer.normalize(rawUrl, prefs.searchEngine)
             screenStack.clear()
-            loadUrlInActiveTab(UrlNormalizer.normalize(url, prefs.searchEngine))
+            if (activeTabIsWeb()) {
+                val tab = tabManager.createTab(normalized, parentTabId = null)
+                tab.openedFromExternalIntent = true
+                syncActiveTabUi()
+            } else {
+                loadUrlInActiveTab(normalized)
+                activeTab()?.openedFromExternalIntent = true
+            }
         }
+    }
+
+    private fun extractIncomingUrl(intent: Intent?): String? {
+        if (intent == null) return null
+        return intent.getStringExtra(EXTRA_EXTERNAL_URL)?.takeIf { it.isNotBlank() }
+            ?: intent.dataString?.takeIf { it.isNotBlank() }
     }
 
     override fun onResume() {
@@ -185,10 +237,14 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         applySystemBarMode()
         activeTab()?.webView?.onResume()
         refreshSoftkeys()
+        if (screenStack.current() is SettingsScreen) {
+            screenStack.refreshCurrentTheme()
+        }
     }
 
     override fun onPause() {
         cancelTransientGestures()
+        runCatching { CookieManager.getInstance().flush() }
         if (::softkeyAdapter.isInitialized) {
             softkeyAdapter.onPause()
         }
@@ -215,6 +271,9 @@ class MainActivity : AppCompatActivity(), BrowserHost {
 
     override fun onDestroy() {
         uiHandler.removeCallbacksAndMessages(null)
+        if (::featureHost.isInitialized) {
+            featureHost.onDestroy()
+        }
         tabManager.destroyAll()
         faviconManager.shutdown()
         db.close()
@@ -514,24 +573,101 @@ class MainActivity : AppCompatActivity(), BrowserHost {
                 url: String,
                 userAgent: String,
                 contentDisposition: String,
-                mimeType: String
+                mimeType: String,
+                referer: String?
             ) {
                 val res = downloadHelper.enqueueDownload(
                     url = url,
                     userAgent = userAgent,
                     contentDisposition = contentDisposition,
                     mimeType = mimeType,
-                    isImage = mimeType.startsWith("image/", ignoreCase = true)
+                    isImage = mimeType.startsWith("image/", ignoreCase = true),
+                    referer = referer
                 )
                 toast(res.message)
             }
 
-            override fun onExternalUriRequested(uri: Uri) {
-                val opened = runCatching {
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                }.isSuccess
-                if (!opened) toast("No app for ${uri.scheme ?: "link"}")
+            override fun onBlobDataReady(dataUri: String, suggestedFileName: String, mimeType: String) {
+                val res = downloadHelper.saveDataUri(dataUri, suggestedFileName, mimeType)
+                toast(res.message)
             }
+
+            override fun onShouldOverrideUrlLoading(url: String, isRedirect: Boolean): Boolean {
+                val tab = tabForWebView(wv)
+                return featureHost.handleExternalNavigation(
+                    webView = wv,
+                    url = url,
+                    isRedirect = isRedirect,
+                    isCustomTab = false,
+                    onOAuthCallbackDispatched = {
+                        if (tab != null && tab.openedFromExternalIntent) {
+                            tabManager.closeTabById(tab.id, preferParent = true)
+                            syncActiveTabUi()
+                        }
+                    }
+                )
+            }
+
+            override fun onSslError(handler: SslErrorHandler, error: SslError): Boolean =
+                featureHost.handleSslError(handler, error)
+
+            override fun onHttpAuthRequested(host: String, realm: String, handler: HttpAuthHandler): Boolean =
+                featureHost.handleHttpAuth(host, realm, handler)
+
+            override fun onCreateWindowRequested(
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message
+            ): Boolean {
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                val parentId = tabForWebView(wv)?.id
+                val popupTab = tabManager.createPopupTab(parentTabId = parentId)
+                transport.webView = popupTab.webView
+                resultMsg.sendToTarget()
+                syncActiveTabUi()
+                return true
+            }
+
+            override fun onCloseWindowRequested() {
+                val tab = tabForWebView(wv) ?: return
+                if (tabManager.closeTabById(tab.id, preferParent = true)) {
+                    syncActiveTabUi()
+                }
+            }
+
+            override fun onJsAlert(url: String?, message: String, result: JsResult): Boolean =
+                featureHost.handleJsAlert(url, message, result)
+
+            override fun onJsConfirm(url: String?, message: String, result: JsResult): Boolean =
+                featureHost.handleJsConfirm(url, message, result, isBeforeUnload = false)
+
+            override fun onJsPrompt(
+                url: String?,
+                message: String,
+                defaultValue: String?,
+                result: JsPromptResult
+            ): Boolean = featureHost.handleJsPrompt(url, message, defaultValue, result)
+
+            override fun onJsBeforeUnload(url: String?, message: String, result: JsResult): Boolean =
+                featureHost.handleJsConfirm(url, message, result, isBeforeUnload = true)
+
+            override fun onShowFileChooser(
+                filePathCallback: ValueCallback<Array<Uri>>,
+                params: WebChromeClient.FileChooserParams
+            ): Boolean = featureHost.handleShowFileChooser(filePathCallback, params)
+
+            override fun onWebPermissionRequested(request: PermissionRequest): Boolean =
+                featureHost.handleWebPermissionRequest(request)
+
+            override fun onGeolocationPermissionRequested(
+                origin: String,
+                callback: GeolocationPermissions.Callback
+            ): Boolean = featureHost.handleGeolocationRequest(origin, callback)
+
+            override fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback) =
+                featureHost.showCustomView(view, callback)
+
+            override fun onHideCustomView() = featureHost.hideCustomView()
 
             override fun onHttpsFallbackToHttp(httpUrl: String) {
                 toast("HTTPS unavailable, trying HTTP")
@@ -551,6 +687,15 @@ class MainActivity : AppCompatActivity(), BrowserHost {
     }
 
     private fun dispatchLogicalKey(key: LogicalKey, action: Int, repeatCount: Int = 0): Boolean {
+        // 0. Fullscreen HTML5 video owns screen; Back exits fullscreen cleanly.
+        if (featureHost.isFullscreenVideoActive) {
+            if (key == LogicalKey.RIGHT_SOFTKEY) {
+                if (action == KeyEvent.ACTION_DOWN) featureHost.exitFullscreenVideo()
+                return true
+            }
+            return false
+        }
+
         // 1. Active modal screen on stack owns keys (returning false flows natively to EditText/IME)
         screenStack.current()?.let { top ->
             return top.handleKeyEvent(key, action, repeatCount)
@@ -774,6 +919,55 @@ class MainActivity : AppCompatActivity(), BrowserHost {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
         toast("$label copied")
+    }
+
+    override fun shareCurrentPage() {
+        val tab = activeTab() ?: return
+        if (tab.isSpeedDial || tab.url.isBlank()) {
+            toast("Open a webpage first")
+            return
+        }
+        featureHost.shareUrl(tab.title, tab.url)
+    }
+
+    override fun isDefaultBrowser(): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = getSystemService(RoleManager::class.java)
+                rm?.isRoleHeld(RoleManager.ROLE_BROWSER) == true
+            } else {
+                val testIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+                val resolved = packageManager.resolveActivity(testIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                resolved?.activityInfo?.packageName == packageName
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun requestSetDefaultBrowser() {
+        try {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    val rm = getSystemService(RoleManager::class.java)
+                    if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                        if (rm.isRoleHeld(RoleManager.ROLE_BROWSER)) {
+                            toast("T9Mini is already default browser")
+                        } else {
+                            defaultBrowserLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_BROWSER))
+                        }
+                        return
+                    }
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.N -> {
+                    startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                    return
+                }
+            }
+            toast("Change default browser in system Settings")
+        } catch (_: Exception) {
+            toast("Cannot open default browser settings")
+        }
     }
 
     override fun openUrlInput() {
@@ -1057,5 +1251,9 @@ class MainActivity : AppCompatActivity(), BrowserHost {
 
     override fun confirmClearData() {
         NativeDialogs.showConfirmClearData(this, isNightActive()) { clearAllBrowsingData() }
+    }
+
+    companion object {
+        const val EXTRA_EXTERNAL_URL = "com.t9mini.browser.extra.EXTERNAL_URL"
     }
 }

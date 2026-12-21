@@ -7,8 +7,10 @@ import com.t9mini.browser.web.T9WebView
 class BrowserTab(
     val id: Int,
     val webView: T9WebView,
-    /** Non-null when spawned from another tab (e.g. Open in New/Bg Tab or Open Image). */
-    var parentTabId: Int? = null
+    /** Non-null when spawned from another tab (e.g. Open in New/Bg Tab, Open Image, or window.open). */
+    var parentTabId: Int? = null,
+    /** True when opened from an external app intent so OAuth callbacks can close the transient tab. */
+    var openedFromExternalIntent: Boolean = false
 ) {
     var url: String = UrlNormalizer.SPEED_DIAL_URL
     var title: String = "Speed Dial"
@@ -69,6 +71,31 @@ class TabManager(
     }
 
     /**
+     * Creates a foreground child tab ready for `WebView.WebViewTransport` (`window.open()` /
+     * OAuth popups) without calling `loadUrl`, preserving `window.opener`.
+     */
+    fun createPopupTab(parentTabId: Int?): BrowserTab {
+        if (tabs.size >= maxTabs) {
+            val victimIdx = if (activeIndex == 0) 1 else 0
+            closeTab(victimIdx)
+        }
+        activeTab()?.webView?.onPause()
+
+        val wv = onCreateWebView(context)
+        val tab = BrowserTab(nextId++, wv, parentTabId = parentTabId)
+        tab.isSpeedDial = false
+        tab.isLoading = true
+        tab.url = ""
+        tab.title = "Loading..."
+        tab.progress = 10
+        tabs.add(tab)
+        activeIndex = tabs.lastIndex
+        recordMru(tab.id)
+        wv.onResume()
+        return tab
+    }
+
+    /**
      * Opens a URL in a new background tab without leaving the currently active tab.
      */
     fun createBackgroundTab(url: String, parentTabId: Int? = null): BrowserTab {
@@ -108,8 +135,8 @@ class TabManager(
 
     /**
      * If the active tab was opened as a child of another still-open tab (e.g. "Open in New Tab",
-     * "Open in Bg Tab", or "Open Image"), closes the child tab and returns directly to that parent.
-     * Returns true if closed to parent, or false if the caller should fall back to Speed Dial.
+     * "Open in Bg Tab", "Open Image", or `window.open`), closes the child tab and returns directly
+     * to that parent. Returns true if closed to parent, or false to fall back to Speed Dial.
      */
     fun closeActiveTabToParent(): Boolean {
         val current = activeTab() ?: return false
@@ -123,6 +150,14 @@ class TabManager(
             return false
         }
         closeTab(activeIndex, preferredTargetId = parentId)
+        return true
+    }
+
+    fun closeTabById(tabId: Int, preferParent: Boolean = true): Boolean {
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        if (idx < 0) return false
+        val preferredTargetId = if (preferParent) tabs[idx].parentTabId else null
+        closeTab(idx, preferredTargetId = preferredTargetId)
         return true
     }
 
@@ -147,7 +182,6 @@ class TabManager(
             if (preferredIdx >= 0) {
                 preferredIdx
             } else {
-                // Return to most recently visited remaining tab
                 val mruTargetId = mruIds.lastOrNull()
                 val mruIdx = if (mruTargetId != null) tabs.indexOfFirst { it.id == mruTargetId } else -1
                 if (mruIdx >= 0) mruIdx else index.coerceAtMost(tabs.lastIndex)

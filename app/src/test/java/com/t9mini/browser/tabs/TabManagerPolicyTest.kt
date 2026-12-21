@@ -17,4 +17,9 @@ class TabManagerPolicyTest {
         assertEquals(-1, TabManager.resolveParentReturnIndex(listOf(1, 2), parentTabId = null))
         assertEquals(-1, TabManager.resolveParentReturnIndex(emptyList(), parentTabId = 1))
     }
+
+    @Test
+    fun popupTabResolvesToParentWhenClosedOutOfOrder() {
+        assertEquals(2, TabManager.resolveParentReturnIndex(listOf(10, 11, 12, 13), parentTabId = 12))
+    }
 }

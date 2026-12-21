@@ -62,6 +62,10 @@ class SettingsScreen(
             host.screenStack.push(SearchEngineScreen(host))
             return
         }
+        if (id == "default_browser") {
+            host.requestSetDefaultBrowser()
+            return
+        }
         if (id == "clear_data") {
             host.confirmClearData()
             return
@@ -124,6 +128,7 @@ class SettingsScreen(
             ListOverlayView.RowItem("search", "Search Engine", valueRight = "${prefs.searchEngine.label} ›"),
             ListOverlayView.RowItem("scroll28", "2/8/4/6 Scroll", valueRight = if (prefs.pageScrollKeys) "ON" else "OFF"),
             ListOverlayView.RowItem("sysnav", "Bottom Bar", valueRight = SoftkeyBarAdapterFactory.labelFor(prefs.bottomBarMode)),
+            ListOverlayView.RowItem("default_browser", "Default Browser", valueRight = if (host.isDefaultBrowser()) "Yes" else "Set ›"),
             ListOverlayView.RowItem("clear_data", "Clear Data", valueRight = "Run")
         )
     }
